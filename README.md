@@ -14,6 +14,18 @@ A VNC viewer for Windows and Linux built for viewing a remote desktop or a cropp
 - **Cursor modes**: Render remote cursor shapes locally (`software`, with local pointer fallback), use the system pointer (`local`), or let the VNC server draw the cursor into the framebuffer (`server`).
 - **Native viewer backends**: Uses Win32 on Windows and SDL2 on Linux, supporting RFB 3.3, 3.7, and 3.8 with classic VNC password or no authentication, Hextile and Raw encodings, and TightVNC / ExtendedDesktopSize multi-monitor geometry detection.
 
+## Screenshots
+
+### Viewer
+
+![Viewer window displaying a cropped 2560x1080 region with the top shortcut strip](.github/viewer.png)
+
+### Launcher
+
+| Connection | Display | Advanced |
+| :---: | :---: | :---: |
+| ![Launcher Connection tab showing SSH tunnel and VNC address settings](.github/gui_1.png) | ![Launcher Display tab showing the interactive multi-monitor crop diagram](.github/gui_2.png) | ![Launcher Advanced tab showing framebuffer update and diagnostic options](.github/gui_3.png) |
+
 ## Installation
 
 Download a prebuilt binary for Windows or Linux from [GitHub Releases](https://github.com/coalaura/pane/releases).
