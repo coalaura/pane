@@ -32,6 +32,8 @@ type sessionUI struct {
 	cropChanged   func(string)
 }
 
+var version = "dev"
+
 func (ui sessionUI) run(opts options) error {
 	conn, err := ui.dialViewer(opts.addr, opts.sshHost, opts.sshConfig, opts.backend, opts.hybrid)
 	if err != nil {
@@ -121,6 +123,7 @@ func newCommand(start func(options) error) *cli.Command {
 
 	return &cli.Command{
 		Name:        "pane",
+		Version:     version,
 		Usage:       "View a remote VNC desktop or a cropped region",
 		ArgsUsage:   "[host:port]",
 		Description: "Run without arguments or with --gui for the connection launcher. The default address is 127.0.0.1:5900. F8 selects a region. Drag, adjust with arrows, Tab switches corners, Enter applies, Esc cancels. F9 fits the current window, F11 toggles fullscreen.",

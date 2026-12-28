@@ -52,7 +52,7 @@ jobs:
 
       - name: Build Linux binary
         if: matrix.os == 'linux'
-        run: go build -trimpath -ldflags="-s -w" -o "$BINARY" .
+        run: go build -trimpath -ldflags="-s -w -X main.version=$GITHUB_REF_NAME" -o "$BINARY" .
 
       - name: Build Windows binary
         id: windows
@@ -64,6 +64,8 @@ jobs:
           optimization: compatible
           generate: false
           output: ${{ env.BINARY }}
+          go-flags: |
+            -ldflags=-X main.version=${{ github.ref_name }}
 
       - name: Sign binary
         id: sign

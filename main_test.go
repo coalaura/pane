@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"io"
 	"strings"
 	"testing"
@@ -58,5 +59,28 @@ func TestCLIStopsBeforeDial(test *testing.T) {
 		if (err == nil) != (args == "--help") {
 			test.Errorf("%s: %v", args, err)
 		}
+	}
+}
+
+func TestCLIVersion(test *testing.T) {
+	var output bytes.Buffer
+
+	cmd := newCommand(func(options) error {
+		test.Fatal("unexpected start")
+
+		return nil
+	})
+
+	cmd.Writer = &output
+	cmd.ErrWriter = &output
+
+	err := cmd.Run(test.Context(), []string{"pane", "--version"})
+	if err != nil {
+		test.Fatal(err)
+	}
+
+	got := output.String()
+	if got != "pane version "+version+"\n" {
+		test.Errorf("unexpected version output: %q", got)
 	}
 }
