@@ -1,0 +1,121 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }}/${{ matrix.arch }})
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            arch: amd64
+          - os: windows
+            arch: amd64
+          - os: windows
+            arch: arm64
+          - os: windows
+            arch: '386'
+    env:
+      BINARY: dist/pane-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.os == 'windows' && '.exe' || '' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      # Use Ubuntu's glibc and desktop libraries for the native Linux build.
+      - uses: actions/setup-go@v6
+        if: matrix.os == 'linux'
+        with:
+          go-version-file: go.mod
+
+      - name: Install Linux build dependencies
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libsdl2-dev libegl-dev libvulkan-dev libwayland-dev \
+            libx11-dev libx11-xcb-dev libxcursor-dev libxfixes-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev
+
+      - name: Test
+        if: matrix.os == 'linux'
+        run: go test ./...
+
+      - name: Build Linux binary
+        if: matrix.os == 'linux'
+        run: go build -trimpath -ldflags="-s -w" -o "$BINARY" .
+
+      - name: Build Windows binary
+        id: windows
+        if: matrix.os == 'windows'
+        uses: coalaura/build@v1
+        with:
+          os: windows
+          arch: ${{ matrix.arch }}
+          optimization: compatible
+          generate: false
+          output: ${{ env.BINARY }}
+
+      - name: Sign binary
+        id: sign
+        uses: coalaura/sign@v1
+        with:
+          path: ${{ steps.windows.outputs.path || env.BINARY }}
+          key: ${{ secrets.COALAURA_PFX }}
+          passphrase: ${{ secrets.COALAURA_PFX_PASSWORD }}
+          chain: |
+            https://pki.wiese2.org/issuing.pem
+            https://pki.wiese2.org/root.pem
+
+      - name: Upload signed binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: signed-pane-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ steps.sign.outputs.path }}
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - name: Download signed binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: signed-pane-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums
+        working-directory: dist
+        run: sha256sum -b pane-* > SHA256SUMS
+
+      - name: Attest binaries
+        uses: actions/attest@v4
+        with:
+          subject-checksums: dist/SHA256SUMS
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v3
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          files: |
+            dist/pane-*
+            dist/SHA256SUMS
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
