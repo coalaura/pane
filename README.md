@@ -1,0 +1,104 @@
+# pane
+
+A VNC viewer for Windows and Linux built for viewing a remote desktop or a cropped region of it, with a graphical connection launcher, built-in SSH tunneling, and interactive crop selection.
+
+## Features
+
+- **Connection launcher**: Run `pane` without arguments (or with `--gui`) to manage saved connection profiles in `~/.config/pane.yml`, autocomplete SSH hosts from `~/.ssh/config`, detect remote monitor layouts, adjust crops on a preview diagram, and copy the equivalent CLI command. Credentials are never stored on disk.
+- **Interactive crop selection**: Press `F8` (or start with `--select`) to pick a region directly on the remote desktop with a pixel magnifier lens, single-pixel arrow adjustments, and corner switching.
+- **SSH tunneling**: Connect over SSH using either the built-in Go SSH client (`embedded`, reading `~/.ssh/config` and `~/.ssh/known_hosts` with optional post-quantum ML-KEM-768/X25519 key exchange via `--require-hybrid`) or system OpenSSH (`system`, including `ProxyJump` and custom `-F` configs).
+- **Cursor modes**: Render remote cursor shapes locally (`software`, with local pointer fallback), use the system pointer (`local`), or let the VNC server draw the cursor into the framebuffer (`server`).
+- **Native viewer backends**: Uses Win32 on Windows and SDL2 on Linux, supporting RFB 3.3, 3.7, and 3.8 with classic VNC password or no authentication, Hextile and Raw encodings, and TightVNC / ExtendedDesktopSize multi-monitor geometry detection.
+
+## Installation
+
+Download a prebuilt binary for Windows or Linux from [GitHub Releases](https://github.com/coalaura/pane/releases).
+
+On Linux, the viewer requires the SDL2 runtime library (`libSDL2`).
+
+### Building from source
+
+Requires Go 1.27 or newer (and SDL2 development headers on Linux):
+
+```sh
+git clone https://github.com/coalaura/pane.git
+cd pane
+go build .
+```
+
+## Usage
+
+### Launcher
+
+Start the graphical launcher by running `pane` with no arguments or passing `--gui`:
+
+```sh
+pane
+```
+
+### Command line
+
+```sh
+pane [flags] [host:port]
+```
+
+If `host:port` is omitted when flags are given, `pane` connects to `127.0.0.1:5900`.
+
+```sh
+# Connect directly to a VNC server
+pane 192.168.1.50:5900
+
+# Tunnel over SSH to a VNC server listening on the remote host's loopback
+pane --ssh myserver 127.0.0.1:5900
+
+# View a specific 1920x1080 region offset to the second monitor
+pane --ssh myserver --crop 1920x1080+1920+0 127.0.0.1:5900
+
+# Connect and immediately pick a crop region interactively
+pane --ssh myserver --select 127.0.0.1:5900
+
+# Require ML-KEM-768/X25519 hybrid key exchange with the embedded SSH client
+pane --ssh user@host --require-hybrid 127.0.0.1:5900
+```
+
+## CLI Flags
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--ssh <host>` | | SSH host alias or `user@host` (the VNC address is dialed from that host) |
+| `--ssh-backend <mode>` | `embedded` | SSH backend: `embedded` or `system` (OpenSSH). Defaults to `system` when `--ssh-config` is set |
+| `--ssh-config <file>` | | Optional OpenSSH config file (`-F`); requires `--ssh` and `system` backend |
+| `--require-hybrid` | `false` | Require ML-KEM-768/X25519 SSH key exchange (`embedded` backend only) |
+| `--crop <WxH+X+Y>` | | Display a cropped region in combined desktop pixels |
+| `--select` | `false` | Start in interactive crop selection mode |
+| `--cursor <mode>` | `software` | Cursor mode: `software` (remote shape with local fallback), `local` (system pointer), or `server` (desktop pixels) |
+| `--full-updates` | `false` | Request updates for the entire desktop while keeping the display crop (uses more bandwidth) |
+| `--invert-scroll` | `false` | Reverse mouse wheel scroll direction |
+| `--debug-cursor` | `false` | Log cursor shapes and local cursor visibility |
+| `--scale <mode>` | `contain` | Aspect-preserving scale mode (`contain`) |
+
+## Viewer Shortcuts
+
+A compact shortcut strip is shown at the bottom of the viewer window and updates for the active mode.
+
+### Viewing
+
+| Key | Action |
+| --- | --- |
+| `F8` | Enter crop selection mode |
+| `F9` | Fit window to the current view |
+| `F11` | Toggle fullscreen |
+
+### Crop Selection
+
+| Input | Action |
+| --- | --- |
+| Drag | Select a region |
+| `Arrow keys` | Adjust the active corner by 1 pixel |
+| `Tab` | Switch between the two corners while reviewing |
+| `Enter` | Apply crop (minimum 5x5 pixels) |
+| `Esc` | Cancel selection |
+
+## License
+
+`pane` is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE) for details.
