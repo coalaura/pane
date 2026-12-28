@@ -27,12 +27,12 @@ jobs:
     env:
       BINARY: dist/pane-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.os == 'windows' && '.exe' || '' }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       # Use Ubuntu's glibc and desktop libraries for the native Linux build.
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         if: matrix.os == 'linux'
         with:
           go-version-file: go.mod
