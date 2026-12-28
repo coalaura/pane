@@ -21,6 +21,7 @@ const (
 	noActivate       = 0x10
 	colorOnColor     = 3
 	whiteBrush       = 0
+	dcBrush          = 18
 )
 
 type winPoint struct {
@@ -97,6 +98,9 @@ var (
 	getDC          = user.NewProc("GetDC")
 	releaseDC      = user.NewProc("ReleaseDC")
 	fillRect       = user.NewProc("FillRect")
+	frameRect      = user.NewProc("FrameRect")
+	getStockObject = gdi.NewProc("GetStockObject")
+	setBrushColor  = gdi.NewProc("SetDCBrushColor")
 	stretchDIBits  = gdi.NewProc("StretchDIBits")
 	activeDisplay  *display
 )
@@ -228,7 +232,7 @@ func (screen *display) draw(placement layout, selection image.Rectangle, detail 
 	}
 
 	// Clear only the bars. Clearing the image before every copy flickers.
-	black, _, _ := gdi.NewProc("GetStockObject").Call(4)
+	black, _, _ := getStockObject.Call(4)
 	dest := placement.dst
 
 	bars := []image.Rectangle{
@@ -258,7 +262,12 @@ func (screen *display) draw(placement layout, selection image.Rectangle, detail 
 	rect := selection.Intersect(dest)
 	if !rect.Empty() {
 		box := nativeRect(rect)
-		user.NewProc("DrawFocusRect").Call(dc, uintptr(unsafe.Pointer(&box)))
+		brush, _, _ := getStockObject.Call(dcBrush)
+		colorRef := uintptr(accent.R) | uintptr(accent.G)<<8 | uintptr(accent.B)<<16
+		previous, _, _ := setBrushColor.Call(dc, colorRef)
+
+		frameRect.Call(dc, uintptr(unsafe.Pointer(&box)), brush)
+		setBrushColor.Call(dc, previous)
 	}
 
 	if !detail.box.Empty() {
@@ -450,15 +459,14 @@ func (screen *display) drawLens(dc, black uintptr, detail lens) error {
 		return err
 	}
 
-	white, _, _ := gdi.NewProc("GetStockObject").Call(whiteBrush)
-	frame := user.NewProc("FrameRect")
+	white, _, _ := getStockObject.Call(whiteBrush)
 
 	for _, mark := range detail.marks() {
 		outline := nativeRect(mark.Inset(-1))
 		rect := nativeRect(mark)
 
-		frame.Call(dc, uintptr(unsafe.Pointer(&outline)), black)
-		frame.Call(dc, uintptr(unsafe.Pointer(&rect)), white)
+		frameRect.Call(dc, uintptr(unsafe.Pointer(&outline)), black)
+		frameRect.Call(dc, uintptr(unsafe.Pointer(&rect)), white)
 	}
 
 	return nil

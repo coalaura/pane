@@ -264,7 +264,7 @@ func (screen *display) draw(placement layout, selection image.Rectangle, detail 
 		if !selection.Empty() {
 			box := rect(selection.Intersect(placement.dst))
 
-			C.SDL_SetRenderDrawColor(screen.renderer, 64, 255, 190, 255)
+			C.SDL_SetRenderDrawColor(screen.renderer, C.Uint8(accent.R), C.Uint8(accent.G), C.Uint8(accent.B), C.Uint8(accent.A))
 			C.SDL_RenderDrawRect(screen.renderer, &box)
 		}
 	}
