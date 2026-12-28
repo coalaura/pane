@@ -1,4 +1,8 @@
-# pane
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/banner.svg">
+  <source media="(prefers-color-scheme: light)" srcset=".github/banner-light.svg">
+  <img alt="pane VNC viewer - a blue crop selection frames the name over a mountain lake wallpaper" src=".github/banner-light.svg">
+</picture>
 
 A VNC viewer for Windows and Linux built for viewing a remote desktop or a cropped region of it, with a graphical connection launcher, built-in SSH tunneling, and interactive crop selection.
 

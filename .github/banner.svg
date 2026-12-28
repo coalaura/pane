@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="288" viewBox="0 0 1200 288">
+	<title>pane - a VNC viewer with interactive cropping</title>
+	<defs>
+		<linearGradient id="sky" x2="0" y2="1">
+			<stop stop-color="#122951"/>
+			<stop offset="0.62" stop-color="#2855a2"/>
+			<stop offset="1" stop-color="#83b9ff"/>
+		</linearGradient>
+		<rect id="crop" x="372" y="28" width="456" height="208"/>
+		<clipPath id="selection">
+			<use xlink:href="#crop"/>
+		</clipPath>
+
+		<!-- The ridgelines continue through the selected area. -->
+		<path id="peaks" d="M32 188 117 124 146 136 219 47 240 65 254 62 309 122 329 111 390 156 410 149 480 185 523 164 562 179 586 168 631 182 702 153 723 163 754 154 786 161 860 92 882 107 949 56 974 82 986 80 1052 144 1081 128 1168 188Z"/>
+		<path id="facets" d="M32 188 117 124 104 146 133 136 146 136 219 47 199 106 212 99 180 147 242 110 254 62 271 113 284 106 309 122 282 135 329 111 322 130 350 153 312 143 257 188ZM480 185 523 164 509 182 562 179 586 168 578 188ZM631 182 702 153 688 173 723 163 754 154 738 175 786 161 860 92 847 132 862 122 847 151 949 56 923 112 941 102 896 168 985 111 986 80 1006 128 1052 144 1081 128 1058 165 1102 188 631 188Z"/>
+		<path id="snow" d="M146 136 219 47 240 65 254 62 309 122 260 84 268 103 240 79 233 94 219 66 190 111 192 93ZM812 137 860 92 882 107 949 56 974 82 986 80 1024 117 986 94 990 107 959 84 966 107 947 72 915 111 920 93 883 118 859 103Z"/>
+		<path id="hills" d="M32 188 141 159 175 162 271 119 298 130 327 129 419 172 446 170 521 192 599 185 634 189 727 167 773 175 834 145 860 148 926 119 1007 160 1080 157 1168 188 1020 202H180Z"/>
+		<path id="shore" d="M32 188 107 167 161 173 244 148 302 162 327 158 408 188 448 189 511 200 550 205H291L192 197ZM650 205 729 192 762 192 846 165 881 167 978 134 1040 163 1068 160 1168 188 975 203Z"/>
+		<path id="fir" d="M0 0 8 24 4 22 13 41 7 38 18 58 10 54 22 76H-22L-10 54-18 58-7 38-13 41-4 22-8 24Z"/>
+		<g id="grove">
+			<use xlink:href="#fir" transform="translate(0 41) scale(0.47)"/>
+			<use xlink:href="#fir" transform="translate(17 24) scale(0.7)"/>
+			<use xlink:href="#fir" transform="translate(34 46) scale(0.42)"/>
+			<use xlink:href="#fir" transform="translate(50 0)"/>
+			<use xlink:href="#fir" transform="translate(74 32) scale(0.6)"/>
+			<use xlink:href="#fir" transform="translate(92 50) scale(0.36)"/>
+		</g>
+		<g id="banks">
+			<use xlink:href="#grove" transform="translate(65 89) scale(1.34)"/>
+			<use xlink:href="#grove" transform="translate(191 143) scale(0.72)"/>
+			<use xlink:href="#grove" transform="translate(263 164) scale(0.5)"/>
+			<use xlink:href="#grove" transform="translate(320 161) scale(0.6)"/>
+			<use xlink:href="#grove" transform="translate(378 183) scale(0.34)"/>
+			<use xlink:href="#grove" transform="translate(804 174) scale(0.42)"/>
+			<use xlink:href="#grove" transform="translate(911 151) scale(-0.7 0.7)"/>
+			<use xlink:href="#grove" transform="translate(961 166) scale(-0.5 0.5)"/>
+			<use xlink:href="#grove" transform="translate(1037 122) scale(-1 1)"/>
+			<use xlink:href="#grove" transform="translate(1135 80) scale(-1.45 1.45)"/>
+			<path d="M32 188 132 178 295 197 401 204 469 215H246L194 208H104L158 201ZM745 215 821 201 916 198 1070 178 1168 188 1050 201 1103 206H998L950 215Z"/>
+		</g>
+		<path id="ripples" d="M180 223H315L277 228H202ZM302 234H437L368 240H308ZM247 242H286L268 245H247ZM771 230H930L887 235H771ZM902 223H1034L1010 227H936ZM950 237H985L971 240H950Z"/>
+		<rect id="handle" width="14" height="14" x="-7" y="-7"/>
+	</defs>
+
+	<g id="desktop">
+		<use xlink:href="#peaks" fill="#334663"/>
+		<use xlink:href="#facets" fill="#5b7398"/>
+		<use xlink:href="#snow" fill="#a3b8d8"/>
+		<use xlink:href="#hills" fill="#2a3a54"/>
+		<use xlink:href="#shore" fill="#202c41"/>
+		<use xlink:href="#banks" fill="#40587d"/>
+		<use xlink:href="#ripples" fill="#334663"/>
+	</g>
+
+	<g clip-path="url(#selection)">
+		<path fill="url(#sky)" d="M372 28H828V192H372Z"/>
+		<use xlink:href="#peaks" fill="#427bd4"/>
+		<use xlink:href="#facets" fill="#78aaff"/>
+		<use xlink:href="#snow" fill="#d2e6ff"/>
+		<use xlink:href="#hills" fill="#3057ab"/>
+		<path fill="#79b5fa" d="M372 197H828V238H372Z"/>
+		<use xlink:href="#shore" fill="#203f81"/>
+		<path fill="#bcdfff" d="M482 208H632L558 211H482ZM569 216H740L667 219H569ZM504 227H611L543 230H504Z"/>
+		<use xlink:href="#banks" fill="#102654"/>
+		<use xlink:href="#ripples" fill="#3165b6"/>
+	</g>
+
+	<g id="pane" fill="#f7fbff" fill-rule="evenodd">
+		<path d="M418 177V67H439V77C445 69 454 65 465 65C488 65 505 83 505 108S488 151 465 151C454 151 446 147 440 140V177ZM461 131C474 131 483 121 483 108S474 85 461 85 439 95 439 108 448 131 461 131Z"/>
+		<path d="M579 67H600V149H579V139C573 147 564 151 553 151C530 151 513 133 513 108S530 65 553 65C564 65 573 69 579 77ZM557 85C544 85 535 95 535 108S544 131 557 131 579 121 579 108 570 85 557 85Z"/>
+		<path d="M615 149V67H636V77C642 69 651 65 662 65C681 65 692 78 692 99V149H670V103C670 91 665 85 655 85C644 85 637 92 637 104V149Z"/>
+		<path d="M786 115H725C727 127 736 133 748 133C757 133 764 130 770 124L783 137C774 147 762 151 747 151C721 151 703 133 703 108S721 65 745 65C770 65 786 83 786 108ZM725 100H765C763 89 756 83 745 83S727 90 725 100Z"/>
+	</g>
+
+	<g fill="#94b5ff">
+		<use xlink:href="#crop" fill="none" stroke="#94b5ff" stroke-width="4"/>
+		<use xlink:href="#handle" x="372" y="28"/>
+		<use xlink:href="#handle" x="828" y="28"/>
+		<use xlink:href="#handle" x="372" y="236"/>
+		<use xlink:href="#handle" x="828" y="236"/>
+	</g>
+	<path fill="#fff" stroke="#0e162a" stroke-width="4" stroke-linejoin="round" d="M820 227 861 246 844 250 855 266 845 272 835 255 824 267Z"/>
+</svg>
