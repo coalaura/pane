@@ -134,6 +134,8 @@ func (screen *display) open(_, src image.Rectangle) error {
 		return fmt.Errorf("create window: %w", err)
 	}
 
+	styleTitleBar(handle, false)
+
 	screen.hwnd = handle
 	activeDisplay = screen
 
