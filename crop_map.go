@@ -16,7 +16,9 @@ import (
 
 // Positions in the diagram are edges, not pixel centers. Map both corners
 // independently so touching displays share an edge at fractional scales.
-type projection struct{ desktop, canvas image.Rectangle }
+type projection struct {
+	desktop, canvas image.Rectangle
+}
 
 type cropMap struct {
 	held, moved bool
@@ -167,8 +169,10 @@ func (launcher *launcher) mapInput(ctx contextUI, mapping projection, screens []
 
 func (launcher *launcher) cropDiagram(ctx contextUI) dims {
 	ctx = fixed(ctx, 184)
+
 	area := image.Rectangle{Max: ctx.Constraints.Max}
 	defer clip.Rect(area).Push(ctx.Ops).Pop()
+
 	panel(ctx, rail, line)
 
 	if !launcher.cfg.HideGrid {
@@ -192,8 +196,10 @@ func (launcher *launcher) cropDiagram(ctx contextUI) dims {
 
 	inner := area.Inset(ctx.Dp(19))
 	inset := min(ctx.Dp(84), inner.Dx()/6)
+
 	inner.Min.X += inset
 	inner.Max.X -= inset
+
 	view := fit(bounds, inner.Size(), inner.Size()).dst.Add(inner.Min)
 	mapping := projection{bounds, view}
 

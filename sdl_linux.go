@@ -97,14 +97,17 @@ import (
 )
 
 type display struct {
-	window      *C.SDL_Window
-	renderer    *C.SDL_Renderer
-	texture     *C.SDL_Texture
-	cursor      *C.SDL_Texture
-	state       cursorState
-	usingRemote bool
-	focusLost   bool
-	pointer     image.Point
+	window       *C.SDL_Window
+	renderer     *C.SDL_Renderer
+	texture      *C.SDL_Texture
+	cursor       *C.SDL_Texture
+	stripTexture *C.SDL_Texture
+	stripSize    image.Point
+	shortcuts    shortcutStrip
+	state        cursorState
+	usingRemote  bool
+	focusLost    bool
+	pointer      image.Point
 }
 
 var specialKeys = map[int]uint32{
@@ -127,7 +130,7 @@ func (screen *display) open(bounds, src image.Rectangle) error {
 	name := C.CString("pane")
 	defer C.free(unsafe.Pointer(name))
 
-	size := windowSize(src, image.Pt(defaultWidth, defaultHeight))
+	size := screen.shortcuts.windowSize(src, image.Pt(defaultWidth, defaultHeight), shortcutTextSize)
 
 	flags := C.Uint32(C.SDL_WINDOW_RESIZABLE | C.SDL_WINDOW_ALLOW_HIGHDPI)
 
@@ -136,6 +139,7 @@ func (screen *display) open(bounds, src image.Rectangle) error {
 		return sdlError()
 	}
 
+	C.SDL_SetWindowMinimumSize(screen.window, C.int(screen.shortcuts.minWidth), 4*shortcutTextSize)
 	C.SDL_StartTextInput()
 
 	screen.renderer = C.SDL_CreateRenderer(screen.window, -1, 0)
@@ -174,6 +178,10 @@ func (screen *display) close() {
 		C.SDL_DestroyTexture(screen.texture)
 	}
 
+	if screen.stripTexture != nil {
+		C.SDL_DestroyTexture(screen.stripTexture)
+	}
+
 	if screen.renderer != nil {
 		C.SDL_DestroyRenderer(screen.renderer)
 	}
@@ -192,18 +200,24 @@ func (screen *display) title(title string) {
 	C.SDL_SetWindowTitle(screen.window, caption)
 }
 
-func (screen *display) layout(src image.Rectangle) layout {
+func (screen *display) dimensions() (image.Point, image.Point, int) {
 	var (
-		width  C.int
-		height C.int
-		left   C.int
-		top    C.int
+		width        C.int
+		height       C.int
+		outputWidth  C.int
+		outputHeight C.int
 	)
 
 	C.SDL_GetWindowSize(screen.window, &width, &height)
-	C.SDL_GetRendererOutputSize(screen.renderer, &left, &top)
+	C.SDL_GetRendererOutputSize(screen.renderer, &outputWidth, &outputHeight)
 
-	return fit(src, image.Pt(int(width), int(height)), image.Pt(int(left), int(top)))
+	textSize := shortcutTextSize
+
+	if height > 0 && outputHeight > 0 {
+		textSize = max(1, (shortcutTextSize*int(outputHeight)+int(height)/2)/int(height))
+	}
+
+	return image.Pt(int(width), int(height)), image.Pt(int(outputWidth), int(outputHeight)), textSize
 }
 
 func (screen *display) upload(server *client, dirty image.Rectangle) error {
@@ -219,7 +233,7 @@ func (screen *display) upload(server *client, dirty image.Rectangle) error {
 	return nil
 }
 
-func (screen *display) draw(placement layout, selection image.Rectangle, detail lens) error {
+func (screen *display) draw(placement layout, selection image.Rectangle, detail lens, mode shortcutMode) error {
 	C.SDL_SetRenderDrawColor(screen.renderer, 0, 0, 0, 255)
 	C.SDL_RenderClear(screen.renderer)
 
@@ -284,15 +298,56 @@ func (screen *display) draw(placement layout, selection image.Rectangle, detail 
 		}
 	}
 
+	if !placement.strip.Empty() {
+		err := screen.drawShortcuts(placement.strip, mode)
+		if err != nil {
+			return err
+		}
+	}
+
 	C.SDL_RenderPresent(screen.renderer)
 
 	return nil
 }
 
+func (screen *display) drawShortcuts(bounds image.Rectangle, mode shortcutMode) error {
+	size := bounds.Size()
+	pixels, changed := screen.shortcuts.paint(mode, size)
+
+	if screen.stripSize != size || screen.stripTexture == nil {
+		if screen.stripTexture != nil {
+			C.SDL_DestroyTexture(screen.stripTexture)
+		}
+
+		screen.stripTexture = C.SDL_CreateTexture(screen.renderer, C.SDL_PIXELFORMAT_RGBA32, C.SDL_TEXTUREACCESS_STREAMING, C.int(size.X), C.int(size.Y))
+		if screen.stripTexture == nil {
+			return sdlError()
+		}
+
+		screen.stripSize = size
+		changed = true
+	}
+
+	if changed && C.SDL_UpdateTexture(screen.stripTexture, nil, unsafe.Pointer(&pixels.Pix[0]), C.int(pixels.Stride)) != 0 {
+		return sdlError()
+	}
+
+	dest := rect(bounds)
+	if C.SDL_RenderCopy(screen.renderer, screen.stripTexture, nil, &dest) != 0 {
+		return sdlError()
+	}
+
+	return nil
+}
+
+func (screen *display) isFullscreen() bool {
+	return C.SDL_GetWindowFlags(screen.window)&C.SDL_WINDOW_FULLSCREEN != 0
+}
+
 func (screen *display) fullscreen() error {
 	var flags C.Uint32
 
-	if C.SDL_GetWindowFlags(screen.window)&C.SDL_WINDOW_FULLSCREEN == 0 {
+	if !screen.isFullscreen() {
 		flags = C.SDL_WINDOW_FULLSCREEN_DESKTOP
 	}
 
@@ -533,18 +588,26 @@ func (screen *display) fitWindow(src image.Rectangle, limit sizeLimit) {
 		return
 	}
 
-	bounds := image.Pt(defaultWidth, defaultHeight)
+	window, output, textSize := screen.dimensions()
 
-	if limit == currentSize {
-		bounds = screen.layout(src).window
+	if window.X <= 0 || window.Y <= 0 || output.X <= 0 || output.Y <= 0 {
+		return
 	}
 
-	size := windowSize(src, bounds)
+	bounds := output
+
+	if limit == defaultSize {
+		bounds = image.Pt(defaultWidth*output.X/window.X, defaultHeight*output.Y/window.Y)
+	}
+
+	size := screen.shortcuts.windowSize(src, bounds, textSize)
 	if size.X <= 0 || size.Y <= 0 {
 		return
 	}
 
-	C.SDL_SetWindowSize(screen.window, C.int(size.X), C.int(size.Y))
+	width := max(1, (size.X*window.X+output.X/2)/output.X)
+	height := max(1, (size.Y*window.Y+output.Y/2)/output.Y)
+	C.SDL_SetWindowSize(screen.window, C.int(width), C.int(height))
 }
 
 func (screen *display) mousePosition() image.Point {

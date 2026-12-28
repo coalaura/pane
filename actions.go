@@ -150,6 +150,7 @@ func (launcher *launcher) readCrop(input transfer.DataEvent) {
 
 func (launcher *launcher) shortcuts(ctx contextUI) {
 	event.Op(ctx.Ops, &launcher.crop)
+
 	filters := []event.Filter{
 		transfer.TargetFilter{Target: &launcher.crop, Type: "application/text"},
 		key.Filter{Name: key.NameEscape},

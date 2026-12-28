@@ -84,7 +84,7 @@ func (view *viewer) selectMode(on bool) error {
 			return err
 		}
 
-		view.title("pane   |   " + describe(view.crop) + "   |   F8 select   F9 fit   F11 fullscreen")
+		view.title("pane   |   " + describe(view.crop))
 	}
 
 	// A pending incremental request may wait indefinitely on a quiet desktop.
@@ -197,9 +197,14 @@ func (server *client) decode(frames chan<- frame, ack, stop <-chan struct{}) {
 }
 
 func (view *viewer) run() error {
+	err := view.shortcuts.initFont()
+	if err != nil {
+		return fmt.Errorf("load shortcut font: %w", err)
+	}
+
 	defer view.close()
 
-	err := view.open(view.server.bounds, view.source())
+	err = view.open(view.server.bounds, view.source())
 	if err != nil {
 		return err
 	}
@@ -290,7 +295,7 @@ func (view *viewer) run() error {
 			placement := view.layout(view.source())
 			box, zoom := view.pick.overlay(placement)
 
-			err := view.draw(placement, box, zoom)
+			err := view.draw(placement, box, zoom, view.shortcutMode(view.isFullscreen()))
 			if err != nil {
 				return err
 			}

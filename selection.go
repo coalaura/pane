@@ -91,16 +91,10 @@ func (pick *selection) adjust(key uint32, bounds image.Rectangle) bool {
 
 func (pick selection) title() string {
 	if pick.reviewing {
-		hint := "Enter apply"
-
-		if !pick.valid() {
-			hint = "Minimum 5x5"
-		}
-
-		return fmt.Sprintf("pane   |   %s   |   (%d,%d)   Arrows 1px   Tab corner   %s   Esc cancel", describe(pick.rect()), pick.active.X, pick.active.Y, hint)
+		return fmt.Sprintf("pane   |   %s   |   (%d,%d)", describe(pick.rect()), pick.active.X, pick.active.Y)
 	}
 
-	return "pane   |   Drag to select   |   Arrows adjust   Esc cancel"
+	return "pane   |   Selecting region"
 }
 
 func (view *viewer) selectionKey(key uint32, repeat bool) error {

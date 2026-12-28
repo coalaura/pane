@@ -14,8 +14,8 @@ const (
 
 // Layout is in renderer pixels. SDL input arrives in window coordinates.
 type layout struct {
-	src, dst       image.Rectangle
-	window, output image.Point
+	src, dst, strip image.Rectangle
+	window, output  image.Point
 }
 
 var geometry = regexp.MustCompile(`^([0-9]{1,5})x([0-9]{1,5})\+([0-9]{1,5})\+([0-9]{1,5})$`)
@@ -25,6 +25,10 @@ func (placement layout) pixel(point image.Point) image.Point {
 	row := outputPixel(point.Y, placement.window.Y, placement.output.Y)
 
 	return image.Pt(column, row)
+}
+
+func (placement layout) desktopHeight() int {
+	return placement.output.Y - placement.strip.Dy()
 }
 
 func (placement layout) remote(point image.Point, drag bool) (image.Point, bool) {
@@ -72,14 +76,19 @@ func describe(rect image.Rectangle) string {
 }
 
 func fit(src image.Rectangle, window, output image.Point) layout {
-	placement := layout{src: src, window: window, output: output}
+	return fitDesktop(src, window, output, 0)
+}
 
-	if src.Empty() || window.X <= 0 || window.Y <= 0 || output.X <= 0 || output.Y <= 0 {
+func fitDesktop(src image.Rectangle, window, output image.Point, stripHeight int) layout {
+	strip := image.Rect(0, output.Y-stripHeight, output.X, output.Y)
+	placement := layout{src: src, window: window, output: output, strip: strip}
+
+	height := placement.desktopHeight()
+	if src.Empty() || window.X <= 0 || window.Y <= 0 || output.X <= 0 || height <= 0 {
 		return placement
 	}
 
 	width := output.X
-	height := output.Y
 
 	if int64(width)*int64(src.Dy()) > int64(height)*int64(src.Dx()) {
 		width = max(1, (height*src.Dx()+src.Dy()/2)/src.Dy())
@@ -88,7 +97,7 @@ func fit(src image.Rectangle, window, output image.Point) layout {
 	}
 
 	left := (output.X - width) / 2
-	top := (output.Y - height) / 2
+	top := (placement.desktopHeight() - height) / 2
 
 	placement.dst = image.Rect(left, top, left+width, top+height)
 

@@ -22,8 +22,9 @@ func magnify(placement layout, remote image.Point) lens {
 	pointer := placement.project(remote)
 
 	zoom := max(4, 4*placement.output.X/placement.window.X)
+	height := placement.desktopHeight()
 
-	radius := min(18, ((placement.output.X/2-lensGap-4)/zoom-1)/2, ((placement.output.Y-12)/zoom-1)/2)
+	radius := min(18, ((placement.output.X/2-lensGap-4)/zoom-1)/2, ((height-12)/zoom-1)/2)
 	if radius < 4 {
 		return lens{}
 	}
@@ -36,7 +37,7 @@ func magnify(placement layout, remote image.Point) lens {
 	}
 
 	left = max(4, min(left, placement.output.X-side-4))
-	top := max(4, min(pointer.Y-side/2, placement.output.Y-side-4))
+	top := max(4, min(pointer.Y-side/2, height-side-4))
 
 	origin := image.Pt(left, top)
 	sample := image.Rectangle{Min: remote.Sub(image.Pt(radius, radius)), Max: remote.Add(image.Pt(radius+1, radius+1))}

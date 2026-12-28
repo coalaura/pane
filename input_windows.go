@@ -118,11 +118,16 @@ func (view *viewer) mouseMessage(msg message) error {
 		point := winPoint{int32(point.X), int32(point.Y)}
 		screenToClient.Call(view.hwnd, uintptr(unsafe.Pointer(&point)))
 
+		position := image.Pt(int(point.left), int(point.top))
+		if !placement.strip.Empty() && placement.pixel(position).In(placement.strip) {
+			return nil
+		}
+
 		view.wheelDelta += int(int16(msg.wParam >> 16))
 		steps := view.wheelDelta / 120
 		view.wheelDelta %= 120
 
-		return view.wheel(placement, image.Pt(int(point.left), int(point.top)), -steps)
+		return view.wheel(placement, position, -steps)
 	}
 
 	if view.selecting {

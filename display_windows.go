@@ -67,6 +67,7 @@ type display struct {
 	normalStyle                               uintptr
 	wheelDelta                                int
 	frame, detail                             packedFrame
+	shortcuts                                 shortcutStrip
 	keys                                      map[uintptr]uint32
 }
 
@@ -88,6 +89,7 @@ var (
 	gdi            = syscall.NewLazyDLL("gdi32.dll")
 	defWindowProc  = user.NewProc("DefWindowProcW")
 	getClientRect  = user.NewProc("GetClientRect")
+	getWindowDPI   = user.NewProc("GetDpiForWindow")
 	setCursor      = user.NewProc("SetCursor")
 	destroyIcon    = user.NewProc("DestroyIcon")
 	getCursorPos   = user.NewProc("GetCursorPos")
@@ -160,13 +162,25 @@ func (screen *display) title(title string) {
 	user.NewProc("SetWindowTextW").Call(screen.hwnd, uintptr(unsafe.Pointer(caption)))
 }
 
-func (screen *display) layout(src image.Rectangle) layout {
+func (screen *display) dimensions() (image.Point, image.Point, int) {
 	var rect winRect
 
 	getClientRect.Call(screen.hwnd, uintptr(unsafe.Pointer(&rect)))
 
-	size := image.Pt(int(rect.right), int(rect.bottom))
-	return fit(src, size, size)
+	size := rect.size()
+
+	return size, size, screen.shortcutTextSize()
+}
+
+func (screen *display) shortcutTextSize() int {
+	if getWindowDPI.Find() == nil {
+		dpi, _, _ := getWindowDPI.Call(screen.hwnd)
+		if dpi != 0 {
+			return (shortcutTextSize*int(dpi) + 48) / 96
+		}
+	}
+
+	return shortcutTextSize
 }
 
 func (view *viewer) upload(server *client, dirty image.Rectangle) error {
@@ -175,9 +189,10 @@ func (view *viewer) upload(server *client, dirty image.Rectangle) error {
 	return nil
 }
 
-func (screen *display) draw(placement layout, selection image.Rectangle, detail lens) error {
+func (screen *display) draw(placement layout, selection image.Rectangle, detail lens, mode shortcutMode) error {
 	// The frame can still belong to the previous crop.
-	if placement.dst.Empty() || screen.frame.source != placement.src {
+	hasFrame := !placement.dst.Empty() && screen.frame.source == placement.src
+	if !hasFrame && placement.strip.Empty() {
 		return nil
 	}
 
@@ -187,6 +202,10 @@ func (screen *display) draw(placement layout, selection image.Rectangle, detail 
 	}
 
 	defer releaseDC.Call(screen.hwnd, dc)
+
+	if !hasFrame {
+		return screen.drawShortcuts(dc, placement.strip, mode)
+	}
 
 	// Buffer the lens and desktop together to avoid flicker.
 	if !detail.box.Empty() {
@@ -214,7 +233,7 @@ func (screen *display) draw(placement layout, selection image.Rectangle, detail 
 
 	bars := []image.Rectangle{
 		image.Rect(0, 0, placement.output.X, dest.Min.Y),
-		image.Rect(0, dest.Max.Y, placement.output.X, placement.output.Y),
+		image.Rect(0, dest.Max.Y, placement.output.X, placement.desktopHeight()),
 		image.Rect(0, dest.Min.Y, dest.Min.X, dest.Max.Y),
 		image.Rect(dest.Max.X, dest.Min.Y, placement.output.X, dest.Max.Y),
 	}
@@ -243,10 +262,28 @@ func (screen *display) draw(placement layout, selection image.Rectangle, detail 
 	}
 
 	if !detail.box.Empty() {
-		return screen.drawLens(dc, black, detail)
+		err := screen.drawLens(dc, black, detail)
+		if err != nil {
+			return err
+		}
 	}
 
-	return nil
+	return screen.drawShortcuts(dc, placement.strip, mode)
+}
+
+func (screen *display) drawShortcuts(dc uintptr, bounds image.Rectangle, mode shortcutMode) error {
+	if bounds.Empty() {
+		return nil
+	}
+
+	pixels, _ := screen.shortcuts.paint(mode, bounds.Size())
+	frame := packedFrame{source: pixels.Bounds(), pixels: pixels.Pix}
+
+	return frame.draw(dc, bounds, "shortcuts")
+}
+
+func (screen *display) isFullscreen() bool {
+	return screen.fullscreen
 }
 
 func (screen *display) toggleFullscreen() {
@@ -377,7 +414,7 @@ func (screen *display) fitWindow(src image.Rectangle, limit sizeLimit) {
 		bounds = client.size()
 	}
 
-	size := windowSize(src, bounds)
+	size := screen.shortcuts.windowSize(src, bounds, screen.shortcutTextSize())
 	if size.X <= 0 || size.Y <= 0 {
 		return
 	}
@@ -466,7 +503,7 @@ func windowProc(hwnd, id, wParam, lParam uintptr) uintptr {
 			return 0
 		case 0x14: // WM_ERASEBKGND
 			return 1
-		case 5: // WM_SIZE
+		case 5, 0x02e0: // WM_SIZE, WM_DPICHANGED
 			screen.redraw = true
 		case 8:
 			screen.lost = true
