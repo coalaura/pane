@@ -236,8 +236,8 @@ func (screen *display) draw(placement layout, selection image.Rectangle, detail 
 	dest := placement.dst
 
 	bars := []image.Rectangle{
-		image.Rect(0, 0, placement.output.X, dest.Min.Y),
-		image.Rect(0, dest.Max.Y, placement.output.X, placement.desktopHeight()),
+		image.Rect(0, placement.strip.Max.Y, placement.output.X, dest.Min.Y),
+		image.Rect(0, dest.Max.Y, placement.output.X, placement.output.Y),
 		image.Rect(0, dest.Min.Y, dest.Min.X, dest.Max.Y),
 		image.Rect(dest.Max.X, dest.Min.Y, placement.output.X, dest.Max.Y),
 	}

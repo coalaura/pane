@@ -83,7 +83,7 @@ pane --ssh user@host --require-hybrid 127.0.0.1:5900
 
 ## Viewer Shortcuts
 
-A compact shortcut strip is shown at the bottom of the viewer window and updates for the active mode.
+A compact shortcut strip is shown at the top of the viewer window and updates for the active mode.
 
 ### Viewing
 

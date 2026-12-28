@@ -80,7 +80,7 @@ func fit(src image.Rectangle, window, output image.Point) layout {
 }
 
 func fitDesktop(src image.Rectangle, window, output image.Point, stripHeight int) layout {
-	strip := image.Rect(0, output.Y-stripHeight, output.X, output.Y)
+	strip := image.Rect(0, 0, output.X, stripHeight)
 	placement := layout{src: src, window: window, output: output, strip: strip}
 
 	height := placement.desktopHeight()
@@ -97,7 +97,7 @@ func fitDesktop(src image.Rectangle, window, output image.Point, stripHeight int
 	}
 
 	left := (output.X - width) / 2
-	top := (placement.desktopHeight() - height) / 2
+	top := strip.Max.Y + (placement.desktopHeight() - height) / 2
 
 	placement.dst = image.Rect(left, top, left+width, top+height)
 

@@ -4,14 +4,16 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"runtime"
 
 	"golang.org/x/image/font"
+	"golang.org/x/image/font/gofont/gomedium"
 	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/font/opentype"
 	fixedpoint "golang.org/x/image/math/fixed"
 )
 
-const shortcutTextSize = 13
+const shortcutTextSize = 12
 
 const (
 	selectRegion shortcut = iota
@@ -46,16 +48,16 @@ type shortcutLabel struct {
 }
 
 type shortcutStrip struct {
-	regular      *opentype.Font
-	face         font.Face
-	textSize     int
-	keyWidths    [shortcutCount]int
-	widths       [shortcutCount]int
-	minWidth     int
-	layoutWidth  int
-	layoutHeight int
-	pixels       *image.RGBA
-	paintedMode  shortcutMode
+	regular, medium *opentype.Font
+	face, keyFace   font.Face
+	textSize        int
+	keyWidths       [shortcutCount]int
+	widths          [shortcutCount]int
+	minWidth        int
+	layoutWidth     int
+	layoutHeight    int
+	pixels          *image.RGBA
+	paintedMode     shortcutMode
 }
 
 var shortcutLabels = [shortcutCount]shortcutLabel{
@@ -64,10 +66,10 @@ var shortcutLabels = [shortcutCount]shortcutLabel{
 	enterFullscreen: {"F11", "Fullscreen"},
 	exitFullscreen:  {"F11", "Exit fullscreen"},
 	dragToSelect:    {"", "Drag to select"},
-	adjustPixel:     {"Arrows", "Adjust 1px"},
+	adjustPixel:     {"Arrows", "Adjust 1 px"},
 	switchCorner:    {"Tab", "Switch corner"},
 	applyCrop:       {"Enter", "Apply"},
-	minimumCrop:     {"", "Minimum 5x5"},
+	minimumCrop:     {"", "Minimum 5 × 5"},
 	cancelCrop:      {"Esc", "Cancel"},
 }
 
@@ -82,13 +84,30 @@ var shortcutModes = [...][]shortcut{
 	smallCropFullscreenHints: {adjustPixel, switchCorner, minimumCrop, cancelCrop, exitFullscreen},
 }
 
-// Neutral colors let the same pixels be drawn by SDL (RGBA) and Win32 (BGRA).
+// The cached strip goes directly to SDL (RGBA) or a Windows DIB (BGRA).
+// Pack the palette once so a repaint never needs a pixel conversion pass.
+func stripColor(rgb uint32) *image.Uniform {
+	c := color.RGBA{
+		R: byte(rgb >> 16),
+		G: byte(rgb >> 8),
+		B: byte(rgb),
+		A: 255,
+	}
+
+	if runtime.GOOS == "windows" {
+		c.R, c.B = c.B, c.R
+	}
+
+	return image.NewUniform(c)
+}
+
 var (
-	stripBackground = image.NewUniform(color.Gray{Y: 28})
-	stripBorder     = image.NewUniform(color.Gray{Y: 62})
-	stripKeycap     = image.NewUniform(color.Gray{Y: 57})
-	stripKeyText    = image.NewUniform(color.Gray{Y: 247})
-	stripActionText = image.NewUniform(color.Gray{Y: 220})
+	stripBackground = stripColor(0x0e1014)
+	stripTop        = stripColor(0x242933)
+	stripBorder     = stripColor(0x505c70)
+	stripSeparator  = stripColor(0x343c49)
+	stripKeyText    = stripColor(0x94b5ff)
+	stripActionText = stripColor(0xc1c9d6)
 )
 
 func (view *viewer) shortcutMode(fullscreen bool) shortcutMode {
@@ -153,7 +172,14 @@ func (strip *shortcutStrip) setTextSize(size int) {
 		return
 	}
 
-	strip.face, _ = opentype.NewFace(strip.regular, &opentype.FaceOptions{Size: float64(size), DPI: 72, Hinting: font.HintingFull})
+	options := &opentype.FaceOptions{
+		Size:    float64(size),
+		DPI:     72,
+		Hinting: font.HintingFull,
+	}
+
+	strip.face, _ = opentype.NewFace(strip.regular, options)
+	strip.keyFace, _ = opentype.NewFace(strip.medium, options)
 	strip.textSize = size
 	strip.layoutWidth = 0
 	strip.pixels = nil
@@ -163,13 +189,18 @@ func (strip *shortcutStrip) setTextSize(size int) {
 		width := font.MeasureString(strip.face, label.action).Ceil()
 
 		if label.key != "" {
-			strip.keyWidths[index] = font.MeasureString(strip.face, label.key).Ceil() + 2*(size/3)
+			strip.keyWidths[index] = font.MeasureString(strip.keyFace, label.key).Ceil()
 			width += strip.keyWidths[index] + size/2
 		}
 
 		strip.widths[index] = width
-		strip.minWidth = max(strip.minWidth, width+2*(size*3/4))
+		strip.minWidth = max(strip.minWidth, width+2*strip.padding())
 	}
+}
+
+// Scale the 13 px outer inset and half-gap with the font.
+func (strip *shortcutStrip) padding() int {
+	return (13*strip.textSize + shortcutTextSize/2) / shortcutTextSize
 }
 
 func (strip *shortcutStrip) height(width, textSize int) int {
@@ -208,8 +239,10 @@ func (strip *shortcutStrip) paint(mode shortcutMode, size image.Point) (*image.R
 	}
 
 	bounds := strip.pixels.Bounds()
+
 	draw.Draw(strip.pixels, bounds, stripBackground, image.Point{}, draw.Src)
-	draw.Draw(strip.pixels, image.Rect(0, 0, size.X, 1), stripBorder, image.Point{}, draw.Src)
+	draw.Draw(strip.pixels, image.Rect(0, 0, size.X, 1), stripTop, image.Point{}, draw.Src)
+	draw.Draw(strip.pixels, image.Rect(0, size.Y-1, size.X, size.Y), stripBorder, image.Point{}, draw.Src)
 
 	hints := shortcutModes[mode]
 	rows := strip.flow(hints, size.X, 0, nil)
@@ -224,7 +257,7 @@ func (strip *shortcutStrip) paint(mode shortcutMode, size image.Point) (*image.R
 
 func (strip *shortcutStrip) flow(hints []shortcut, width, top int, drawer *font.Drawer) int {
 	size := strip.textSize
-	padding := size * 3 / 4
+	padding := strip.padding()
 	left := padding
 	row := 0
 
@@ -235,10 +268,17 @@ func (strip *shortcutStrip) flow(hints []shortcut, width, top int, drawer *font.
 		}
 
 		if drawer != nil {
-			strip.drawHint(drawer, hint, left, top+(2*row+1)*size)
+			center := top + (2*row+1)*size
+			if left > padding {
+				x := left - padding
+				half := max(1, 5*size/shortcutTextSize)
+
+				draw.Draw(drawer.Dst, image.Rect(x, center-half, x+1, center+half), stripSeparator, image.Point{}, draw.Src)
+			}
+			strip.drawHint(drawer, hint, left, center)
 		}
 
-		left += strip.widths[hint] + size
+		left += strip.widths[hint] + 2*padding
 	}
 
 	return row + 1
@@ -252,16 +292,15 @@ func (strip *shortcutStrip) drawHint(drawer *font.Drawer, hint shortcut, left, c
 
 	keyWidth := strip.keyWidths[hint]
 	if keyWidth != 0 {
-		keycap := image.Rect(left, center-size*3/4, left+keyWidth, center+size*3/4)
-		draw.Draw(drawer.Dst, keycap, stripKeycap, image.Point{}, draw.Src)
-
+		drawer.Face = strip.keyFace
 		drawer.Src = stripKeyText
-		drawer.Dot = fixedpoint.P(left+size/3, baseline)
+		drawer.Dot = fixedpoint.P(left, baseline)
 		drawer.DrawString(label.key)
 
 		left += keyWidth + size/2
 	}
 
+	drawer.Face = strip.face
 	drawer.Src = stripActionText
 	drawer.Dot = fixedpoint.P(left, baseline)
 	drawer.DrawString(label.action)
@@ -273,7 +312,13 @@ func (strip *shortcutStrip) initFont() error {
 		return err
 	}
 
+	medium, err := opentype.Parse(gomedium.TTF)
+	if err != nil {
+		return err
+	}
+
 	strip.regular = regular
+	strip.medium = medium
 
 	return nil
 }

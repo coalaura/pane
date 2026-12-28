@@ -30,7 +30,7 @@ func TestShortcutModes(test *testing.T) {
 	}
 }
 
-func TestShortcutStripFitsAbovePointerBoundary(test *testing.T) {
+func TestShortcutStripAtHighDPI(test *testing.T) {
 	var strip shortcutStrip
 
 	err := strip.initFont()
@@ -49,7 +49,7 @@ func TestShortcutStripFitsAbovePointerBoundary(test *testing.T) {
 		test.Fatalf("expected a wrapped strip within %v, got %v with strip height %d", bounds.Mul(2), output, height)
 	}
 
-	// At 2x DPI the first logical pixel of the strip must not reach the remote.
+	// At 2x DPI the last logical pixel of the strip must not reach the remote.
 	placement := fitDesktop(source, output.Div(2), output, height)
 	bottom := (placement.dst.Max.Y - 1) / 2
 	right := (placement.dst.Max.X - 1) / 2
@@ -59,15 +59,53 @@ func TestShortcutStripFitsAbovePointerBoundary(test *testing.T) {
 		test.Fatalf("bottom right mapped to %v, ok = %v; placement %v", point, ok, placement)
 	}
 
-	topOfStrip := (placement.strip.Min.Y + 1) / 2
+	lastStripRow := height/2 - 1
 
-	_, ok = placement.remote(image.Pt(right, topOfStrip), false)
+	_, ok = placement.remote(image.Pt(right, lastStripRow), false)
 	if ok {
 		test.Fatal("strip accepted remote pointer input")
 	}
 
-	detail := magnify(placement, point)
+	detail := magnify(placement, source.Min)
 	if detail.box.Empty() || detail.box.Inset(-2).Overlaps(placement.strip) {
 		test.Fatalf("invalid magnifier bounds %v for strip %v", detail.box, placement.strip)
+	}
+}
+
+func TestShortcutStripTopEdge(test *testing.T) {
+	var strip shortcutStrip
+
+	err := strip.initFont()
+	if err != nil {
+		test.Fatal(err)
+	}
+
+	src := image.Rect(0, 1080, 3440, 2520)
+	window := image.Pt(860, 384)
+
+	for _, scale := range []int{1, 2} {
+		output := window.Mul(scale)
+		height := strip.height(output.X, scale*shortcutTextSize)
+		placement := fitDesktop(src, window, output, height)
+
+		if height != 24*scale || placement.strip != image.Rect(0, 0, output.X, height) || placement.dst != image.Rect(0, height, output.X, output.Y) {
+			test.Fatalf("unexpected layout at %dx: %+v", scale, placement)
+		}
+
+		var pick selection
+
+		if pick.begin(placement, image.Pt(0, 23)) {
+			test.Fatal("shortcut strip started a crop")
+		}
+
+		if !pick.begin(placement, image.Pt(0, 24)) || pick.anchor != src.Min {
+			test.Fatalf("first desktop pixel mapped to %v", pick.anchor)
+		}
+
+		pick.finish(placement, window.Sub(image.Pt(1, 1)))
+
+		if pick.rect() != src {
+			test.Fatalf("got %v, want %v", pick.rect(), src)
+		}
 	}
 }

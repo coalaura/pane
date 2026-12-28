@@ -37,7 +37,7 @@ func magnify(placement layout, remote image.Point) lens {
 	}
 
 	left = max(4, min(left, placement.output.X-side-4))
-	top := max(4, min(pointer.Y-side/2, height-side-4))
+	top := max(placement.strip.Max.Y+4, min(pointer.Y-side/2, placement.output.Y-side-4))
 
 	origin := image.Pt(left, top)
 	sample := image.Rectangle{Min: remote.Sub(image.Pt(radius, radius)), Max: remote.Add(image.Pt(radius+1, radius+1))}
