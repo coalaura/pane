@@ -24,7 +24,7 @@ const (
 )
 
 type winPoint struct {
-	X, Y int32
+	left, top int32
 }
 
 type winRect struct {
@@ -32,12 +32,12 @@ type winRect struct {
 }
 
 type message struct {
-	window    uintptr
-	id        uint32
-	w, l      uintptr
-	timestamp uint32
-	point     winPoint
-	private   uint32
+	window         uintptr
+	id             uint32
+	wParam, lParam uintptr
+	timestamp      uint32
+	point          winPoint
+	private        uint32
 }
 
 type windowClass struct {
@@ -77,8 +77,8 @@ type monitorInfo struct {
 }
 
 type iconInfo struct {
-	icon, x, y  uint32
-	mask, color uintptr
+	icon, hotspotX, hotspotY uint32
+	mask, color              uintptr
 }
 
 // Win32 calls and callbacks run only on the locked UI thread.
@@ -101,7 +101,7 @@ var (
 
 var viewerCallback = syscall.NewCallback(windowProc)
 
-func (d *display) open(_, src image.Rectangle) error {
+func (screen *display) open(_, src image.Rectangle) error {
 	dpi := user.NewProc("SetProcessDpiAwarenessContext")
 	if dpi.Find() == nil {
 		dpi.Call(^uintptr(3))
@@ -112,94 +112,96 @@ func (d *display) open(_, src image.Rectangle) error {
 	name, _ := syscall.UTF16PtrFromString("pane.viewer")
 	instance, _, _ := kernel.NewProc("GetModuleHandleW").Call(0)
 
-	d.arrow, _, _ = user.NewProc("LoadCursorW").Call(0, 32512)
+	screen.arrow, _, _ = user.NewProc("LoadCursorW").Call(0, 32512)
 
-	class := windowClass{proc: viewerCallback, instance: instance, name: name}
+	// Use the same first icon group as the Gio launcher.
+	appIcon, _, _ := user.NewProc("LoadIconW").Call(instance, 1)
+	class := windowClass{icon: appIcon, proc: viewerCallback, instance: instance, name: name}
 
 	atom, _, err := user.NewProc("RegisterClassW").Call(uintptr(unsafe.Pointer(&class)))
 	if atom == 0 && !errors.Is(err, syscall.Errno(1410)) { // ERROR_CLASS_ALREADY_EXISTS
 		return fmt.Errorf("register window: %w", err)
 	}
 
-	h, _, err := user.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), overlappedWindow, useDefault, useDefault, defaultWidth, defaultHeight, 0, 0, instance, 0)
-	if h == 0 {
+	handle, _, err := user.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), overlappedWindow, useDefault, useDefault, defaultWidth, defaultHeight, 0, 0, instance, 0)
+	if handle == 0 {
 		return fmt.Errorf("create window: %w", err)
 	}
 
-	d.hwnd = h
-	activeDisplay = d
+	screen.hwnd = handle
+	activeDisplay = screen
 
-	d.keys = make(map[uintptr]uint32)
-	d.redraw = true
-	d.fitWindow(src, defaultSize)
+	screen.keys = make(map[uintptr]uint32)
+	screen.redraw = true
+	screen.fitWindow(src, defaultSize)
 
-	user.NewProc("ShowWindow").Call(h, 5)
+	user.NewProc("ShowWindow").Call(handle, 5)
 
 	return nil
 }
 
-func (d *display) close() {
-	if d.hwnd == 0 {
+func (screen *display) close() {
+	if screen.hwnd == 0 {
 		return
 	}
 
 	activeDisplay = nil
-	setCursor.Call(d.arrow)
+	setCursor.Call(screen.arrow)
 
-	if d.cursor != 0 {
-		destroyIcon.Call(d.cursor)
+	if screen.cursor != 0 {
+		destroyIcon.Call(screen.cursor)
 	}
 
-	user.NewProc("DestroyWindow").Call(d.hwnd)
+	user.NewProc("DestroyWindow").Call(screen.hwnd)
 }
 
-func (d *display) title(title string) {
-	s, _ := syscall.UTF16PtrFromString(title)
-	user.NewProc("SetWindowTextW").Call(d.hwnd, uintptr(unsafe.Pointer(s)))
+func (screen *display) title(title string) {
+	caption, _ := syscall.UTF16PtrFromString(title)
+	user.NewProc("SetWindowTextW").Call(screen.hwnd, uintptr(unsafe.Pointer(caption)))
 }
 
-func (d *display) layout(src image.Rectangle) layout {
-	var r winRect
+func (screen *display) layout(src image.Rectangle) layout {
+	var rect winRect
 
-	getClientRect.Call(d.hwnd, uintptr(unsafe.Pointer(&r)))
+	getClientRect.Call(screen.hwnd, uintptr(unsafe.Pointer(&rect)))
 
-	size := image.Pt(int(r.right), int(r.bottom))
+	size := image.Pt(int(rect.right), int(rect.bottom))
 	return fit(src, size, size)
 }
 
-func (v *viewer) upload(c *client, dirty image.Rectangle) error {
-	v.frame.update(c, v.source(), dirty)
+func (view *viewer) upload(server *client, dirty image.Rectangle) error {
+	view.frame.update(server, view.source(), dirty)
 
 	return nil
 }
 
-func (d *display) draw(l layout, selection image.Rectangle, m lens) error {
+func (screen *display) draw(placement layout, selection image.Rectangle, detail lens) error {
 	// The frame can still belong to the previous crop.
-	if l.dst.Empty() || d.frame.source != l.src {
+	if placement.dst.Empty() || screen.frame.source != placement.src {
 		return nil
 	}
 
-	dc, _, err := getDC.Call(d.hwnd)
+	dc, _, err := getDC.Call(screen.hwnd)
 	if dc == 0 {
 		return err
 	}
 
-	defer releaseDC.Call(d.hwnd, dc)
+	defer releaseDC.Call(screen.hwnd, dc)
 
 	// Buffer the lens and desktop together to avoid flicker.
-	if !m.box.Empty() {
+	if !detail.box.Empty() {
 		buffer, _, _ := gdi.NewProc("CreateCompatibleDC").Call(dc)
 		if buffer != 0 {
 			defer gdi.NewProc("DeleteDC").Call(buffer)
 
-			surface, _, _ := gdi.NewProc("CreateCompatibleBitmap").Call(dc, uintptr(l.output.X), uintptr(l.output.Y))
+			surface, _, _ := gdi.NewProc("CreateCompatibleBitmap").Call(dc, uintptr(placement.output.X), uintptr(placement.output.Y))
 			if surface != 0 {
 				defer gdi.NewProc("DeleteObject").Call(surface)
 
 				old, _, _ := gdi.NewProc("SelectObject").Call(buffer, surface)
 
 				defer gdi.NewProc("SelectObject").Call(buffer, old)
-				defer gdi.NewProc("BitBlt").Call(dc, 0, 0, uintptr(l.output.X), uintptr(l.output.Y), buffer, 0, 0, srcCopy)
+				defer gdi.NewProc("BitBlt").Call(dc, 0, 0, uintptr(placement.output.X), uintptr(placement.output.Y), buffer, 0, 0, srcCopy)
 
 				dc = buffer
 			}
@@ -208,52 +210,52 @@ func (d *display) draw(l layout, selection image.Rectangle, m lens) error {
 
 	// Clear only the bars. Clearing the image before every copy flickers.
 	black, _, _ := gdi.NewProc("GetStockObject").Call(4)
-	dest := l.dst
+	dest := placement.dst
 
 	bars := []image.Rectangle{
-		image.Rect(0, 0, l.output.X, dest.Min.Y),
-		image.Rect(0, dest.Max.Y, l.output.X, l.output.Y),
+		image.Rect(0, 0, placement.output.X, dest.Min.Y),
+		image.Rect(0, dest.Max.Y, placement.output.X, placement.output.Y),
 		image.Rect(0, dest.Min.Y, dest.Min.X, dest.Max.Y),
-		image.Rect(dest.Max.X, dest.Min.Y, l.output.X, dest.Max.Y),
+		image.Rect(dest.Max.X, dest.Min.Y, placement.output.X, dest.Max.Y),
 	}
 
-	for _, r := range bars {
-		if r.Empty() {
+	for _, rect := range bars {
+		if rect.Empty() {
 			continue
 		}
 
-		bar := nativeRect(r)
+		bar := nativeRect(rect)
 		fillRect.Call(dc, uintptr(unsafe.Pointer(&bar)), black)
 	}
 
 	gdi.NewProc("SetStretchBltMode").Call(dc, halftone)
 	gdi.NewProc("SetBrushOrgEx").Call(dc, 0, 0, 0)
 
-	err = d.frame.draw(dc, dest, "desktop")
+	err = screen.frame.draw(dc, dest, "desktop")
 	if err != nil {
 		return err
 	}
 
-	r := selection.Intersect(dest)
-	if !r.Empty() {
-		box := nativeRect(r)
+	rect := selection.Intersect(dest)
+	if !rect.Empty() {
+		box := nativeRect(rect)
 		user.NewProc("DrawFocusRect").Call(dc, uintptr(unsafe.Pointer(&box)))
 	}
 
-	if !m.box.Empty() {
-		return d.drawLens(dc, black, m)
+	if !detail.box.Empty() {
+		return screen.drawLens(dc, black, detail)
 	}
 
 	return nil
 }
 
-func (d *display) toggleFullscreen() {
-	var r winRect
+func (screen *display) toggleFullscreen() {
+	var rect winRect
 
-	style := d.normalStyle
+	style := screen.normalStyle
 
-	if !d.fullscreen {
-		mon, _, _ := user.NewProc("MonitorFromWindow").Call(d.hwnd, 2)
+	if !screen.fullscreen {
+		mon, _, _ := user.NewProc("MonitorFromWindow").Call(screen.hwnd, 2)
 
 		var info monitorInfo
 
@@ -264,91 +266,91 @@ func (d *display) toggleFullscreen() {
 			return
 		}
 
-		user.NewProc("GetWindowRect").Call(d.hwnd, uintptr(unsafe.Pointer(&d.normalRect)))
+		user.NewProc("GetWindowRect").Call(screen.hwnd, uintptr(unsafe.Pointer(&screen.normalRect)))
 
-		d.normalStyle, _, _ = user.NewProc("GetWindowLongW").Call(d.hwnd, styleIndex)
+		screen.normalStyle, _, _ = user.NewProc("GetWindowLongW").Call(screen.hwnd, styleIndex)
 
-		style = d.normalStyle &^ decorations
+		style = screen.normalStyle &^ decorations
 
-		r = info.monitor
+		rect = info.monitor
 	} else {
-		r = d.normalRect
+		rect = screen.normalRect
 	}
 
-	d.fullscreen = !d.fullscreen
+	screen.fullscreen = !screen.fullscreen
 
-	user.NewProc("SetWindowLongW").Call(d.hwnd, styleIndex, style)
-	user.NewProc("SetWindowPos").Call(d.hwnd, 0, uintptr(r.left), uintptr(r.top), uintptr(r.right-r.left), uintptr(r.bottom-r.top), 0x24)
+	user.NewProc("SetWindowLongW").Call(screen.hwnd, styleIndex, style)
+	user.NewProc("SetWindowPos").Call(screen.hwnd, 0, uintptr(rect.left), uintptr(rect.top), uintptr(rect.right-rect.left), uintptr(rect.bottom-rect.top), 0x24)
 }
 
-func (d *display) applyCursor() {
-	cursor := d.arrow
+func (screen *display) applyCursor() {
+	cursor := screen.arrow
 
-	if d.remote {
-		cursor = d.cursor
+	if screen.remote {
+		cursor = screen.cursor
 	}
 
 	setCursor.Call(cursor)
 }
 
-func (v *viewer) updateCursor(next *cursorShape) (bool, error) {
-	if v.localCursor {
+func (view *viewer) updateCursor(next *cursorShape) (bool, error) {
+	if view.localCursor {
 		return false, nil
 	}
 
-	old := v.cursor
+	old := view.cursor
 
-	changed := !v.c.serverCursor && v.state.advance(next, time.Now())
+	changed := !view.server.serverCursor && view.state.advance(next, time.Now())
 	if changed {
-		v.cursor = 0
-		if v.state.shape != nil {
-			v.cursor = makeCursor(v.state.shape)
+		view.cursor = 0
+		if view.state.shape != nil {
+			view.cursor = makeCursor(view.state.shape)
 		}
 	}
 
-	var p winPoint
+	var point winPoint
 
-	getCursorPos.Call(uintptr(unsafe.Pointer(&p)))
-	screen := uint64(uint32(p.X)) | uint64(uint32(p.Y))<<32
+	getCursorPos.Call(uintptr(unsafe.Pointer(&point)))
+	screen := uint64(uint32(point.left)) | uint64(uint32(point.top))<<32
 	under, _, _ := user.NewProc("WindowFromPoint").Call(uintptr(screen))
-	screenToClient.Call(v.hwnd, uintptr(unsafe.Pointer(&p)))
-	_, inside := v.layout(v.crop).remote(image.Pt(int(p.X), int(p.Y)), false)
+	screenToClient.Call(view.hwnd, uintptr(unsafe.Pointer(&point)))
+	_, inside := view.layout(view.crop).remote(image.Pt(int(point.left), int(point.top)), false)
 
-	remote := (v.c.serverCursor || v.cursor != 0) && !v.selecting && inside && under == v.hwnd
-	if changed || remote != v.remote {
-		v.remote = remote
-		if inside || under == v.hwnd {
-			v.applyCursor()
+	remote := (view.server.serverCursor || view.cursor != 0) && !view.selecting && inside && under == view.hwnd
+	if changed || remote != view.remote {
+		view.remote = remote
+		if inside || under == view.hwnd {
+			view.applyCursor()
 		}
 
-		if v.c.debugCursor {
+		if view.server.debugCursor {
 			fmt.Printf("cursor: local pointer visible=%t\n", !remote)
 		}
 	}
 
-	if old != 0 && old != v.cursor {
+	if old != 0 && old != view.cursor {
 		destroyIcon.Call(old)
 	}
 
 	return false, nil
 }
 
-func (r winRect) size() image.Point {
-	return image.Pt(int(r.right-r.left), int(r.bottom-r.top))
+func (rect winRect) size() image.Point {
+	return image.Pt(int(rect.right-rect.left), int(rect.bottom-rect.top))
 }
 
 // The title bar and border sizes depend on the window's current DPI.
-func (d *display) fitWindow(src image.Rectangle, limit sizeLimit) {
-	if d.fullscreen {
+func (screen *display) fitWindow(src image.Rectangle, limit sizeLimit) {
+	if screen.fullscreen {
 		return
 	}
 
-	zoomed, _, _ := user.NewProc("IsZoomed").Call(d.hwnd)
+	zoomed, _, _ := user.NewProc("IsZoomed").Call(screen.hwnd)
 	if zoomed != 0 {
 		return
 	}
 
-	iconic, _, _ := user.NewProc("IsIconic").Call(d.hwnd)
+	iconic, _, _ := user.NewProc("IsIconic").Call(screen.hwnd)
 	if iconic != 0 {
 		return
 	}
@@ -358,12 +360,12 @@ func (d *display) fitWindow(src image.Rectangle, limit sizeLimit) {
 		client winRect
 	)
 
-	ok, _, _ := user.NewProc("GetWindowRect").Call(d.hwnd, uintptr(unsafe.Pointer(&outer)))
+	ok, _, _ := user.NewProc("GetWindowRect").Call(screen.hwnd, uintptr(unsafe.Pointer(&outer)))
 	if ok == 0 {
 		return
 	}
 
-	ok, _, _ = getClientRect.Call(d.hwnd, uintptr(unsafe.Pointer(&client)))
+	ok, _, _ = getClientRect.Call(screen.hwnd, uintptr(unsafe.Pointer(&client)))
 	if ok == 0 {
 		return
 	}
@@ -382,31 +384,31 @@ func (d *display) fitWindow(src image.Rectangle, limit sizeLimit) {
 
 	size = size.Add(frame)
 
-	user.NewProc("SetWindowPos").Call(d.hwnd, 0, 0, 0, uintptr(size.X), uintptr(size.Y), noMove|noZOrder|noActivate)
+	user.NewProc("SetWindowPos").Call(screen.hwnd, 0, 0, 0, uintptr(size.X), uintptr(size.Y), noMove|noZOrder|noActivate)
 }
 
-func (d *display) mousePosition() image.Point {
-	var p winPoint
+func (screen *display) mousePosition() image.Point {
+	var point winPoint
 
-	getCursorPos.Call(uintptr(unsafe.Pointer(&p)))
-	screenToClient.Call(d.hwnd, uintptr(unsafe.Pointer(&p)))
+	getCursorPos.Call(uintptr(unsafe.Pointer(&point)))
+	screenToClient.Call(screen.hwnd, uintptr(unsafe.Pointer(&point)))
 
-	return image.Pt(int(p.X), int(p.Y))
+	return image.Pt(int(point.left), int(point.top))
 }
 
-func (d *display) drawLens(dc, black uintptr, m lens) error {
+func (screen *display) drawLens(dc, black uintptr, detail lens) error {
 	// The decoder may already be writing to the client's framebuffer.
-	bounds := image.Rectangle{Max: d.frame.source.Size()}
-	src := m.src.Sub(d.frame.source.Min)
+	bounds := image.Rectangle{Max: screen.frame.source.Size()}
+	src := detail.src.Sub(screen.frame.source.Min)
 
-	d.detail.update(&client{bounds: bounds, pixels: d.frame.pixels}, src, src)
+	screen.detail.update(&client{bounds: bounds, pixels: screen.frame.pixels}, src, src)
 
-	bg := nativeRect(m.box.Inset(-2))
+	bg := nativeRect(detail.box.Inset(-2))
 	fillRect.Call(dc, uintptr(unsafe.Pointer(&bg)), black)
 
 	gdi.NewProc("SetStretchBltMode").Call(dc, colorOnColor)
 
-	err := d.detail.draw(dc, m.dst, "magnifier")
+	err := screen.detail.draw(dc, detail.dst, "magnifier")
 	if err != nil {
 		return err
 	}
@@ -414,12 +416,12 @@ func (d *display) drawLens(dc, black uintptr, m lens) error {
 	white, _, _ := gdi.NewProc("GetStockObject").Call(whiteBrush)
 	frame := user.NewProc("FrameRect")
 
-	for _, mark := range m.marks() {
+	for _, mark := range detail.marks() {
 		outline := nativeRect(mark.Inset(-1))
-		r := nativeRect(mark)
+		rect := nativeRect(mark)
 
 		frame.Call(dc, uintptr(unsafe.Pointer(&outline)), black)
-		frame.Call(dc, uintptr(unsafe.Pointer(&r)), white)
+		frame.Call(dc, uintptr(unsafe.Pointer(&rect)), white)
 	}
 
 	return nil
@@ -429,15 +431,15 @@ func (frame *packedFrame) draw(dc uintptr, dest image.Rectangle, name string) er
 	size := frame.source.Size()
 	header := bitmap(size.X, size.Y)
 
-	x := uintptr(dest.Min.X)
-	y := uintptr(dest.Min.Y)
+	left := uintptr(dest.Min.X)
+	top := uintptr(dest.Min.Y)
 
 	width := uintptr(dest.Dx())
 	height := uintptr(dest.Dy())
 
 	pixels := &frame.pixels[0]
 
-	lines, _, err := stretchDIBits.Call(dc, x, y, width, height, 0, 0, uintptr(size.X), uintptr(size.Y), uintptr(unsafe.Pointer(pixels)), uintptr(unsafe.Pointer(&header)), 0, srcCopy)
+	lines, _, err := stretchDIBits.Call(dc, left, top, width, height, 0, 0, uintptr(size.X), uintptr(size.Y), uintptr(unsafe.Pointer(pixels)), uintptr(unsafe.Pointer(&header)), 0, srcCopy)
 	if int32(lines) == -1 {
 		return fmt.Errorf("draw %s: %w", name, err)
 	}
@@ -445,52 +447,52 @@ func (frame *packedFrame) draw(dc uintptr, dest image.Rectangle, name string) er
 	return nil
 }
 
-func bitmap(w, h int) bitmapHeader {
-	return bitmapHeader{size: 40, width: int32(w), height: -int32(h), planes: 1, depth: 32}
+func bitmap(pixelWidth, pixelHeight int) bitmapHeader {
+	return bitmapHeader{size: 40, width: int32(pixelWidth), height: -int32(pixelHeight), planes: 1, depth: 32}
 }
 
-func windowProc(hwnd, id, w, l uintptr) uintptr {
-	d := activeDisplay
-	if d != nil && d.hwnd == hwnd {
+func windowProc(hwnd, id, wParam, lParam uintptr) uintptr {
+	screen := activeDisplay
+	if screen != nil && screen.hwnd == hwnd {
 		switch id {
 		case 0x10: // WM_CLOSE
-			d.quit = true
+			screen.quit = true
 
 			return 0
 		case 0x0f: // WM_PAINT
 			user.NewProc("ValidateRect").Call(hwnd, 0)
-			d.redraw = true
+			screen.redraw = true
 
 			return 0
 		case 0x14: // WM_ERASEBKGND
 			return 1
 		case 5: // WM_SIZE
-			d.redraw = true
+			screen.redraw = true
 		case 8:
-			d.lost = true
+			screen.lost = true
 		case 7:
-			d.regained = true
+			screen.regained = true
 		case 0x215:
-			d.captureLost = true
+			screen.captureLost = true
 		case 0x20: // WM_SETCURSOR
-			if uint16(l) == 1 {
-				d.applyCursor()
+			if uint16(lParam) == 1 {
+				screen.applyCursor()
 
 				return 1
 			}
 		}
 	}
 
-	ret, _, _ := defWindowProc.Call(hwnd, id, w, l)
+	ret, _, _ := defWindowProc.Call(hwnd, id, wParam, lParam)
 	return ret
 }
 
 // CreateIconIndirect copies the bitmaps, so they can be released immediately.
 func makeCursor(shape *cursorShape) uintptr {
-	w := shape.size.X
-	h := shape.size.Y
+	width := shape.size.X
+	height := shape.size.Y
 
-	header := bitmap(w, h)
+	header := bitmap(width, height)
 
 	var ptr unsafe.Pointer
 
@@ -504,13 +506,13 @@ func makeCursor(shape *cursorShape) uintptr {
 	bgra := unsafe.Slice((*byte)(ptr), len(shape.pixels))
 	copy(bgra, shape.pixels)
 
-	for i := 0; i < len(bgra); i += 4 {
-		if bgra[i+3] == 0 {
-			clear(bgra[i : i+4])
+	for offset := 0; offset < len(bgra); offset += 4 {
+		if bgra[offset+3] == 0 {
+			clear(bgra[offset : offset+4])
 		}
 	}
 
-	mask, _, _ := gdi.NewProc("CreateBitmap").Call(uintptr(w), uintptr(h), 1, 1, 0)
+	mask, _, _ := gdi.NewProc("CreateBitmap").Call(uintptr(width), uintptr(height), 1, 1, 0)
 	if mask == 0 {
 		return 0
 	}
@@ -523,6 +525,6 @@ func makeCursor(shape *cursorShape) uintptr {
 	return cursor
 }
 
-func nativeRect(r image.Rectangle) winRect {
-	return winRect{int32(r.Min.X), int32(r.Min.Y), int32(r.Max.X), int32(r.Max.Y)}
+func nativeRect(rect image.Rectangle) winRect {
+	return winRect{int32(rect.Min.X), int32(rect.Min.Y), int32(rect.Max.X), int32(rect.Max.Y)}
 }

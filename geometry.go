@@ -20,92 +20,92 @@ type layout struct {
 
 var geometry = regexp.MustCompile(`^([0-9]{1,5})x([0-9]{1,5})\+([0-9]{1,5})\+([0-9]{1,5})$`)
 
-func (l layout) pixel(p image.Point) image.Point {
-	x := outputPixel(p.X, l.window.X, l.output.X)
-	y := outputPixel(p.Y, l.window.Y, l.output.Y)
+func (placement layout) pixel(point image.Point) image.Point {
+	column := outputPixel(point.X, placement.window.X, placement.output.X)
+	row := outputPixel(point.Y, placement.window.Y, placement.output.Y)
 
-	return image.Pt(x, y)
+	return image.Pt(column, row)
 }
 
-func (l layout) remote(p image.Point, drag bool) (image.Point, bool) {
-	if l.dst.Empty() || (!drag && !l.pixel(p).In(l.dst)) {
+func (placement layout) remote(point image.Point, drag bool) (image.Point, bool) {
+	if placement.dst.Empty() || (!drag && !placement.pixel(point).In(placement.dst)) {
 		return image.Point{}, false
 	}
 
-	x := remoteAxis(p.X, l.dst.Min.X, l.dst.Max.X, l.output.X, l.window.X, l.src.Dx())
-	y := remoteAxis(p.Y, l.dst.Min.Y, l.dst.Max.Y, l.output.Y, l.window.Y, l.src.Dy())
+	column := remoteAxis(point.X, placement.dst.Min.X, placement.dst.Max.X, placement.output.X, placement.window.X, placement.src.Dx())
+	row := remoteAxis(point.Y, placement.dst.Min.Y, placement.dst.Max.Y, placement.output.Y, placement.window.Y, placement.src.Dy())
 
-	return l.src.Min.Add(image.Pt(x, y)), true
+	return placement.src.Min.Add(image.Pt(column, row)), true
 }
 
-func parseCrop(s string, bounds image.Rectangle) (image.Rectangle, error) {
-	if s == "" {
+func parseCrop(text string, bounds image.Rectangle) (image.Rectangle, error) {
+	if text == "" {
 		return bounds, nil
 	}
 
-	m := geometry.FindStringSubmatch(s)
-	if m == nil {
-		return image.Rectangle{}, fmt.Errorf("expected WIDTHxHEIGHT+X+Y, got %q", s)
+	matches := geometry.FindStringSubmatch(text)
+	if matches == nil {
+		return image.Rectangle{}, fmt.Errorf("expected WIDTHxHEIGHT+X+Y, got %q", text)
 	}
 
-	var v [4]int
+	var coordinates [4]int
 
-	for i := range v {
-		v[i], _ = strconv.Atoi(m[i+1])
+	for index := range coordinates {
+		coordinates[index], _ = strconv.Atoi(matches[index+1])
 	}
 
-	w := v[0]
-	h := v[1]
-	x := v[2]
-	y := v[3]
+	width := coordinates[0]
+	height := coordinates[1]
+	left := coordinates[2]
+	top := coordinates[3]
 
-	r := image.Rect(x, y, x+w, y+h)
-	if r.Empty() || !r.In(bounds) {
-		return r, fmt.Errorf("crop %s outside %dx%d desktop", s, bounds.Dx(), bounds.Dy())
+	rect := image.Rect(left, top, left+width, top+height)
+	if rect.Empty() || !rect.In(bounds) {
+		return rect, fmt.Errorf("crop %s outside %dx%d desktop", text, bounds.Dx(), bounds.Dy())
 	}
 
-	return r, nil
+	return rect, nil
 }
 
-func describe(r image.Rectangle) string {
-	return fmt.Sprintf("%dx%d+%d+%d", r.Dx(), r.Dy(), r.Min.X, r.Min.Y)
+func describe(rect image.Rectangle) string {
+	return fmt.Sprintf("%dx%d+%d+%d", rect.Dx(), rect.Dy(), rect.Min.X, rect.Min.Y)
 }
 
 func fit(src image.Rectangle, window, output image.Point) layout {
-	l := layout{src: src, window: window, output: output}
+	placement := layout{src: src, window: window, output: output}
 
 	if src.Empty() || window.X <= 0 || window.Y <= 0 || output.X <= 0 || output.Y <= 0 {
-		return l
+		return placement
 	}
 
-	w := output.X
-	h := output.Y
+	width := output.X
+	height := output.Y
 
-	if int64(w)*int64(src.Dy()) > int64(h)*int64(src.Dx()) {
-		w = max(1, (h*src.Dx()+src.Dy()/2)/src.Dy())
+	if int64(width)*int64(src.Dy()) > int64(height)*int64(src.Dx()) {
+		width = max(1, (height*src.Dx()+src.Dy()/2)/src.Dy())
 	} else {
-		h = max(1, (w*src.Dy()+src.Dx()/2)/src.Dx())
+		height = max(1, (width*src.Dy()+src.Dx()/2)/src.Dx())
 	}
 
-	x := (output.X - w) / 2
-	y := (output.Y - h) / 2
+	left := (output.X - width) / 2
+	top := (output.Y - height) / 2
 
-	l.dst = image.Rect(x, y, x+w, y+h)
+	placement.dst = image.Rect(left, top, left+width, top+height)
 
-	return l
+	return placement
 }
 
 // Sample the center of the logical pixel.
-func outputPixel(x, window, output int) int {
-	if x < 0 {
+func outputPixel(position, window, output int) int {
+	if position < 0 {
 		return -1
 	}
 
-	return int((2*int64(x) + 1) * int64(output) / (2 * int64(window)))
+	return int((2*int64(position) + 1) * int64(output) / (2 * int64(window)))
 }
 
 // Snap the outermost pixels to the edges so downscaled corners stay reachable.
-func remoteAxis(x, lo, hi, output, window, source int) int {
+func remoteAxis(position, lo, hi, output, window, source int) int {
 	first := (2*lo*window + output - 1) / (2 * output)
 	end := (2*hi*window + output - 1) / (2 * output)
 
@@ -113,17 +113,17 @@ func remoteAxis(x, lo, hi, output, window, source int) int {
 		return source / 2
 	}
 
-	if x <= first {
+	if position <= first {
 		return 0
 	}
 
-	if x >= end-1 {
+	if position >= end-1 {
 		return source - 1
 	}
 
-	position := (2*int64(x)+1)*int64(output) - 2*int64(lo)*int64(window)
+	offset := (2*int64(position)+1)*int64(output) - 2*int64(lo)*int64(window)
 	span := 2 * int64(hi-lo) * int64(window)
-	return int(position * int64(source) / span)
+	return int(offset * int64(source) / span)
 }
 
 // Rounding down on the first pass can change which axis limits the fit.

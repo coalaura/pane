@@ -6,71 +6,71 @@ import (
 	"testing"
 )
 
-func TestWindowsMonitorCrop(t *testing.T) {
+func TestWindowsMonitorCrop(test *testing.T) {
 	desktop := image.Rect(0, 0, 6000, 2520)
-	c := client{bounds: desktop, pixels: make([]byte, desktop.Dx()*desktop.Dy()*4)}
+	server := client{bounds: desktop, pixels: make([]byte, desktop.Dx()*desktop.Dy()*4)}
 
 	crop, err := parseCrop("3440x1440+0+1080", desktop)
 	if err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
 
-	for y := crop.Min.Y; y < crop.Max.Y; y++ {
-		for x := crop.Min.X; x < crop.Max.X; x++ {
-			i := 4 * (y*6000 + x)
-			c.pixels[i] = byte(x)
-			c.pixels[i+1] = byte(y)
-			c.pixels[i+2] = byte(1 + y/256)
+	for row := crop.Min.Y; row < crop.Max.Y; row++ {
+		for column := crop.Min.X; column < crop.Max.X; column++ {
+			index := 4 * (row*6000 + column)
+			server.pixels[index] = byte(column)
+			server.pixels[index+1] = byte(row)
+			server.pixels[index+2] = byte(1 + row/256)
 		}
 	}
 
-	var f packedFrame
+	var frame packedFrame
 
-	f.update(&c, crop, crop)
+	frame.update(&server, crop, crop)
 
-	if len(f.pixels) != 3440*1440*4 {
-		t.Fatal("wrong bitmap size")
+	if len(frame.pixels) != 3440*1440*4 {
+		test.Fatal("wrong bitmap size")
 	}
 
 	for row := range 1440 {
 		want := 4 * ((1080 + row) * 6000)
 		dst := 4 * row * 3440
 
-		if !bytes.Equal(f.pixels[dst:dst+3440*4], c.pixels[want:want+3440*4]) {
-			t.Fatalf("incorrect row %d", row)
+		if !bytes.Equal(frame.pixels[dst:dst+3440*4], server.pixels[want:want+3440*4]) {
+			test.Fatalf("incorrect row %d", row)
 		}
 	}
 }
 
-func TestPackedPartialUpdatesAndSwitches(t *testing.T) {
-	c := client{bounds: image.Rect(0, 0, 8, 6), pixels: make([]byte, 8*6*4)}
+func TestPackedPartialUpdatesAndSwitches(test *testing.T) {
+	server := client{bounds: image.Rect(0, 0, 8, 6), pixels: make([]byte, 8*6*4)}
 
-	for i := range 48 {
-		c.pixels[4*i] = byte(i + 1)
+	for index := range 48 {
+		server.pixels[4*index] = byte(index + 1)
 	}
 
-	var f packedFrame
+	var frame packedFrame
 
 	check := func(src, dirty image.Rectangle, want ...byte) {
-		t.Helper()
+		test.Helper()
 
-		f.update(&c, src, dirty)
+		frame.update(&server, src, dirty)
 
-		if len(f.pixels) != len(want)*4 {
-			t.Fatal("stride")
+		if len(frame.pixels) != len(want)*4 {
+			test.Fatal("stride")
 		}
 
-		for i, b := range want {
-			if f.pixels[4*i] != b {
-				t.Fatalf("pixel %d: got %d want %d", i, f.pixels[4*i], b)
+		for index, value := range want {
+			if frame.pixels[4*index] != value {
+				test.Fatalf("pixel %d: got %d want %d", index, frame.pixels[4*index], value)
 			}
 		}
 	}
 
 	crop := image.Rect(3, 2, 6, 4)
-	check(crop, c.bounds, 20, 21, 22, 28, 29, 30)
+	check(crop, server.bounds, 20, 21, 22, 28, 29, 30)
 
-	c.fill(image.Rect(4, 3, 8, 6), [4]byte{99})
+	server.fill(image.Rect(4, 3, 8, 6), [4]byte{99})
 
 	check(crop, image.Rect(4, 3, 8, 6), 20, 21, 22, 28, 99, 99)
 	check(crop, image.Rect(0, 0, 1, 1), 20, 21, 22, 28, 99, 99)

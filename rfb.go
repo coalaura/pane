@@ -16,6 +16,8 @@ import (
 type client struct {
 	net.Conn
 	serverCursor bool
+	wantLayout   bool
+	desktop      *desktopLayout
 	debugCursor  bool
 	sawPosition  bool
 	in           *bufio.Reader
@@ -26,59 +28,59 @@ type client struct {
 
 var be = binary.BigEndian
 
-func (c *client) send(b []byte) error {
-	err := c.SetWriteDeadline(time.Now().Add(5 * time.Second))
+func (server *client) send(packet []byte) error {
+	err := server.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	if err != nil {
 		return err
 	}
 
-	_, err = c.Write(b)
+	_, err = server.Write(packet)
 	return err
 }
 
-func (c *client) read(b []byte) error {
-	_, err := io.ReadFull(c.in, b)
+func (server *client) read(packet []byte) error {
+	_, err := io.ReadFull(server.in, packet)
 	return err
 }
 
-func (c *client) length() (int, error) {
-	var b [4]byte
+func (server *client) length() (int, error) {
+	var packet [4]byte
 
-	err := c.read(b[:])
+	err := server.read(packet[:])
 	if err != nil {
 		return 0, err
 	}
 
-	n := be.Uint32(b[:])
-	if n > 16<<20 {
-		return 0, fmt.Errorf("server message too large: %d bytes", n)
+	length := be.Uint32(packet[:])
+	if length > 16<<20 {
+		return 0, fmt.Errorf("server message too large: %d bytes", length)
 	}
 
-	return int(n), nil
+	return int(length), nil
 }
 
-func (c *client) failure() error {
-	n, err := c.length()
+func (server *client) failure() error {
+	length, err := server.length()
 	if err != nil {
 		return err
 	}
 
-	b := make([]byte, n)
+	packet := make([]byte, length)
 
-	err = c.read(b)
+	err = server.read(packet)
 	if err != nil {
 		return err
 	}
 
-	return fmt.Errorf("server refused connection: %q", b)
+	return fmt.Errorf("server refused connection: %q", packet)
 }
 
-func (c *client) handshake(password func() ([]byte, error)) error {
-	c.in = bufio.NewReaderSize(c.Conn, 64<<10)
+func (server *client) handshake(password func() ([]byte, error)) error {
+	server.in = bufio.NewReaderSize(server.Conn, 64<<10)
 
 	var banner [12]byte
 
-	err := c.read(banner[:])
+	err := server.read(banner[:])
 	if err != nil {
 		return err
 	}
@@ -88,39 +90,39 @@ func (c *client) handshake(password func() ([]byte, error)) error {
 		return fmt.Errorf("unsupported RFB version %q", banner)
 	}
 
-	err = c.send(banner[:])
+	err = server.send(banner[:])
 	if err != nil {
 		return err
 	}
 
 	var (
-		b    [24]byte
-		auth uint32
+		packet [24]byte
+		auth   uint32
 	)
 
 	if minor == "003" {
-		err := c.read(b[:4])
+		err := server.read(packet[:4])
 		if err != nil {
 			return err
 		}
 
-		auth = be.Uint32(b[:4])
+		auth = be.Uint32(packet[:4])
 		if auth == 0 {
-			return c.failure()
+			return server.failure()
 		}
 	} else {
-		n, err := c.in.ReadByte()
+		securityCount, err := server.in.ReadByte()
 		if err != nil {
 			return err
 		}
 
-		if n == 0 {
-			return c.failure()
+		if securityCount == 0 {
+			return server.failure()
 		}
 
-		types := make([]byte, n)
+		types := make([]byte, securityCount)
 
-		err = c.read(types)
+		err = server.read(types)
 		if err != nil {
 			return err
 		}
@@ -134,7 +136,7 @@ func (c *client) handshake(password func() ([]byte, error)) error {
 			return fmt.Errorf("unsupported authentication %v (need classic VNC or None)", types)
 		}
 
-		err = c.send([]byte{byte(auth)})
+		err = server.send([]byte{byte(auth)})
 		if err != nil {
 			return err
 		}
@@ -143,7 +145,7 @@ func (c *client) handshake(password func() ([]byte, error)) error {
 	switch auth {
 	case 1:
 	case 2:
-		err := c.read(b[:16])
+		err := server.read(packet[:16])
 		if err != nil {
 			return err
 		}
@@ -158,8 +160,8 @@ func (c *client) handshake(password func() ([]byte, error)) error {
 		copy(key[:], pass)
 		clear(pass)
 
-		for i := range key {
-			key[i] = bits.Reverse8(key[i])
+		for index := range key {
+			key[index] = bits.Reverse8(key[index])
 		}
 
 		cipher, err := des.NewCipher(key[:])
@@ -169,10 +171,10 @@ func (c *client) handshake(password func() ([]byte, error)) error {
 			return err
 		}
 
-		cipher.Encrypt(b[:8], b[:8])
-		cipher.Encrypt(b[8:16], b[8:16])
+		cipher.Encrypt(packet[:8], packet[:8])
+		cipher.Encrypt(packet[8:16], packet[8:16])
 
-		err = c.send(b[:16])
+		err = server.send(packet[:16])
 		if err != nil {
 			return err
 		}
@@ -181,14 +183,14 @@ func (c *client) handshake(password func() ([]byte, error)) error {
 	}
 
 	if auth == 2 || minor == "008" {
-		err := c.read(b[:4])
+		err := server.read(packet[:4])
 		if err != nil {
 			return err
 		}
 
-		if be.Uint32(b[:4]) != 0 {
+		if be.Uint32(packet[:4]) != 0 {
 			if minor == "008" {
-				return c.failure()
+				return server.failure()
 			}
 
 			return fmt.Errorf("VNC authentication failed")
@@ -196,82 +198,86 @@ func (c *client) handshake(password func() ([]byte, error)) error {
 	}
 
 	// Share the desktop with existing viewers.
-	err = c.send([]byte{1})
+	err = server.send([]byte{1})
 	if err != nil {
 		return err
 	}
 
-	err = c.read(b[:])
+	err = server.read(packet[:])
 	if err != nil {
 		return err
 	}
 
-	w := int(be.Uint16(b[:2]))
-	h := int(be.Uint16(b[2:4]))
+	width := int(be.Uint16(packet[:2]))
+	height := int(be.Uint16(packet[2:4]))
 
-	if w == 0 || h == 0 || int64(w)*int64(h) > 64<<20 {
-		return fmt.Errorf("unsupported desktop size %dx%d (limit 64 Mi pixels)", w, h)
+	if width == 0 || height == 0 || int64(width)*int64(height) > 64<<20 {
+		return fmt.Errorf("unsupported desktop size %dx%d (limit 64 Mi pixels)", width, height)
 	}
 
-	nameLength := be.Uint32(b[20:])
+	nameLength := be.Uint32(packet[20:])
 	if nameLength > 1<<20 {
 		return fmt.Errorf("invalid desktop name length")
 	}
 
-	_, err = io.CopyN(io.Discard, c.in, int64(nameLength))
+	_, err = io.CopyN(io.Discard, server.in, int64(nameLength))
 	if err != nil {
 		return err
 	}
 
-	c.bounds = image.Rect(0, 0, w, h)
-	c.pixels = make([]byte, 4*w*h)
+	server.bounds = image.Rect(0, 0, width, height)
+	server.pixels = make([]byte, 4*width*height)
 
-	return c.send(sessionFormat(c.serverCursor))
+	return server.send(sessionFormat(server.serverCursor, server.wantLayout))
 }
 
-func (c *client) request(r image.Rectangle, incremental bool) error {
-	b := [10]byte{3}
+func (server *client) request(region image.Rectangle, incremental bool) error {
+	packet := [10]byte{3}
 
 	if incremental {
-		b[1] = 1
+		packet[1] = 1
 	}
 
-	coordinates := []int{r.Min.X, r.Min.Y, r.Dx(), r.Dy()}
+	coordinates := []int{region.Min.X, region.Min.Y, region.Dx(), region.Dy()}
 
-	for i, v := range coordinates {
-		be.PutUint16(b[2+i*2:], uint16(v))
+	for index, value := range coordinates {
+		be.PutUint16(packet[2+index*2:], uint16(value))
 	}
 
-	return c.send(b[:])
+	return server.send(packet[:])
 }
 
-func (c *client) pointer(p image.Point, mask byte) error {
-	b := [6]byte{5, mask}
-	be.PutUint16(b[2:], uint16(p.X))
-	be.PutUint16(b[4:], uint16(p.Y))
+func (server *client) pointer(point image.Point, mask byte) error {
+	packet := [6]byte{5, mask}
+	be.PutUint16(packet[2:], uint16(point.X))
+	be.PutUint16(packet[4:], uint16(point.Y))
 
-	return c.send(b[:])
+	return server.send(packet[:])
 }
 
-func (c *client) key(k uint32, down bool) error {
-	b := [8]byte{4}
+func (server *client) key(keysym uint32, down bool) error {
+	packet := [8]byte{4}
 
 	if down {
-		b[1] = 1
+		packet[1] = 1
 	}
 
-	be.PutUint32(b[4:], k)
+	be.PutUint32(packet[4:], keysym)
 
-	return c.send(b[:])
+	return server.send(packet[:])
 }
 
-func sessionFormat(serverCursor bool) []byte {
+func sessionFormat(serverCursor, wantLayout bool) []byte {
 	msg := []byte{0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0}
 	encodings := []int32{5, 0} // Hextile, Raw
 
 	// Advertising cursor support disables server-side cursor rendering.
 	if !serverCursor {
 		encodings = append(encodings, richCursor, xCursor, pointerPos)
+	}
+
+	if wantLayout {
+		encodings = append(encodings, tightConfiguration, extendedDesktopSize)
 	}
 
 	msg = append(msg, 2, 0, 0, byte(len(encodings)))

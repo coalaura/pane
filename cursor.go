@@ -25,13 +25,13 @@ type cursorState struct {
 	hideAt time.Time
 }
 
-func (c *client) readCursor(hot, size image.Point) error {
-	return c.decodeCursor(richCursor, hot, size)
+func (server *client) readCursor(hot, size image.Point) error {
+	return server.decodeCursor(richCursor, hot, size)
 }
 
-func (c *client) decodeCursor(encoding int32, hot, size image.Point) error {
+func (server *client) decodeCursor(encoding int32, hot, size image.Point) error {
 	if size.X == 0 || size.Y == 0 {
-		c.cursor = &cursorShape{}
+		server.cursor = &cursorShape{}
 
 		return nil
 	}
@@ -47,35 +47,35 @@ func (c *client) decodeCursor(encoding int32, hot, size image.Point) error {
 		// XCursor has two RGB colors followed by color and visibility planes.
 		var colors [6]byte
 
-		err := c.read(colors[:])
+		err := server.read(colors[:])
 		if err != nil {
 			return err
 		}
 
 		bitmap := make([]byte, stride*size.Y)
 
-		err = c.read(bitmap)
+		err = server.read(bitmap)
 		if err != nil {
 			return err
 		}
 
-		for y := 0; y < size.Y; y++ {
-			for x := 0; x < size.X; x++ {
-				offset := 3
+		for row := 0; row < size.Y; row++ {
+			for column := 0; column < size.X; column++ {
+				colorOffset := 3
 
-				if bitmap[y*stride+x/8]&(0x80>>(x%8)) != 0 {
-					offset = 0
+				if bitmap[row*stride+column/8]&(0x80>>(column%8)) != 0 {
+					colorOffset = 0
 				}
 
-				i := 4 * (y*size.X + x)
+				offset := 4 * (row*size.X + column)
 
-				pixels[i] = colors[offset+2]
-				pixels[i+1] = colors[offset+1]
-				pixels[i+2] = colors[offset]
+				pixels[offset] = colors[colorOffset+2]
+				pixels[offset+1] = colors[colorOffset+1]
+				pixels[offset+2] = colors[colorOffset]
 			}
 		}
 	} else {
-		err := c.read(pixels)
+		err := server.read(pixels)
 		if err != nil {
 			return err
 		}
@@ -83,58 +83,58 @@ func (c *client) decodeCursor(encoding int32, hot, size image.Point) error {
 
 	mask := make([]byte, stride*size.Y)
 
-	err := c.read(mask)
+	err := server.read(mask)
 	if err != nil {
 		return err
 	}
 
 	var visible bool
 
-	for y := 0; y < size.Y; y++ {
-		for x := 0; x < size.X; x++ {
+	for row := 0; row < size.Y; row++ {
+		for column := 0; column < size.X; column++ {
 			alpha := byte(0)
 
-			if mask[y*stride+x/8]&(0x80>>(x%8)) != 0 {
+			if mask[row*stride+column/8]&(0x80>>(column%8)) != 0 {
 				visible = true
 				alpha = 255
 			}
 
-			pixels[4*(y*size.X+x)+3] = alpha
+			pixels[4*(row*size.X+column)+3] = alpha
 		}
 	}
 
 	if !visible {
-		c.cursor = &cursorShape{}
+		server.cursor = &cursorShape{}
 
 		return nil
 	}
 
-	c.cursor = &cursorShape{size: size, hot: hot, pixels: pixels}
+	server.cursor = &cursorShape{size: size, hot: hot, pixels: pixels}
 
 	return nil
 }
 
-func (s *cursorState) advance(next *cursorShape, now time.Time) bool {
+func (state *cursorState) advance(next *cursorShape, now time.Time) bool {
 	if next != nil {
 		if len(next.pixels) == 0 {
-			if s.hideAt.IsZero() && s.shape != nil {
-				s.hideAt = now.Add(120 * time.Millisecond)
+			if state.hideAt.IsZero() && state.shape != nil {
+				state.hideAt = now.Add(120 * time.Millisecond)
 			}
 		} else {
-			s.hideAt = time.Time{}
-			if s.shape != nil && s.shape.size == next.size && s.shape.hot == next.hot && bytes.Equal(s.shape.pixels, next.pixels) {
+			state.hideAt = time.Time{}
+			if state.shape != nil && state.shape.size == next.size && state.shape.hot == next.hot && bytes.Equal(state.shape.pixels, next.pixels) {
 				return false
 			}
 
-			s.shape = next
+			state.shape = next
 
 			return true
 		}
 	}
 
-	if !s.hideAt.IsZero() && !now.Before(s.hideAt) {
-		s.hideAt = time.Time{}
-		s.shape = nil
+	if !state.hideAt.IsZero() && !now.Before(state.hideAt) {
+		state.hideAt = time.Time{}
+		state.shape = nil
 
 		return true
 	}

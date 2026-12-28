@@ -10,7 +10,7 @@ type windowSizeCase struct {
 	want image.Point
 }
 
-func TestWindowSize(t *testing.T) {
+func TestWindowSize(test *testing.T) {
 	limit := image.Pt(defaultWidth, defaultHeight)
 
 	cases := []windowSizeCase{
@@ -24,20 +24,20 @@ func TestWindowSize(t *testing.T) {
 	for _, tc := range cases {
 		got := windowSize(tc.src, limit)
 		if got != tc.want {
-			t.Errorf("%v: got %v, want %v", tc.src, got, tc.want)
+			test.Errorf("%v: got %v, want %v", tc.src, got, tc.want)
 		}
 	}
 
 	bounds := []image.Point{limit, image.Pt(1184, 721)}
 
 	for _, bound := range bounds {
-		for i := 1; i <= 6000; i++ {
-			sources := []image.Rectangle{image.Rect(0, 0, i, 1440), image.Rect(0, 0, 3440, i)}
+		for width := 1; width <= 6000; width++ {
+			sources := []image.Rectangle{image.Rect(0, 0, width, 1440), image.Rect(0, 0, 3440, width)}
 
 			for _, src := range sources {
 				size := windowSize(src, bound)
 				if size.X < 1 || size.Y < 1 || size.X > bound.X || size.Y > bound.Y || fit(src, size, size).dst.Size() != size {
-					t.Fatalf("invalid fit %v for %v inside %v", size, src, bound)
+					test.Fatalf("invalid fit %v for %v inside %v", size, src, bound)
 				}
 			}
 		}

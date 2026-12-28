@@ -82,15 +82,15 @@ func (ui sessionUI) dialViewer(addr, host, config, backend string, hybrid bool) 
 	return &sshConn{Conn: conn, process: cmd.Process, done: done}, nil
 }
 
-func (s *sshConn) Close() error {
-	err := s.Conn.Close()
+func (conn *sshConn) Close() error {
+	err := conn.Conn.Close()
 
-	s.once.Do(func() {
+	conn.once.Do(func() {
 		select {
-		case <-s.done:
+		case <-conn.done:
 		case <-time.After(500 * time.Millisecond):
-			s.process.Kill()
-			<-s.done
+			conn.process.Kill()
+			<-conn.done
 		}
 	})
 

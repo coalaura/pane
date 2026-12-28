@@ -9,124 +9,124 @@ import (
 	"testing"
 )
 
-func TestLauncherProfiles(t *testing.T) {
-	home := t.TempDir()
-	u := newLauncher(home)
+func TestLauncherProfiles(test *testing.T) {
+	home := test.TempDir()
+	launcher := newLauncher(home)
 
-	if u.path != filepath.Join(home, ".config", "pane.yml") || u.loadErr != nil {
-		t.Fatal(u.path, u.loadErr)
+	if launcher.path != filepath.Join(home, ".config", "pane.yml") || launcher.loadErr != nil {
+		test.Fatal(launcher.path, launcher.loadErr)
 	}
 
-	p := defaults()
-	p.Name = "example / work"
-	p.SSH = "example"
-	p.Hybrid = true
-	p.Crop = "3440x1440+0+1080"
-	p.Cursor = "server"
-	p.Full = true
-	p.Invert = true
-	p.Debug = true
-	u.ssh = true
-	u.host.SetText(p.SSH)
-	u.name.SetText(p.Name)
-	u.mode = 2
+	entry := defaults()
+	entry.Name = "example / work"
+	entry.SSH = "example"
+	entry.Hybrid = true
+	entry.Crop = "3440x1440+0+1080"
+	entry.Cursor = "server"
+	entry.Full = true
+	entry.Invert = true
+	entry.Debug = true
+	launcher.ssh = true
+	launcher.host.SetText(entry.SSH)
+	launcher.name.SetText(entry.Name)
+	launcher.mode = 2
 
 	values := []string{"3440", "1440", "0", "1080"}
 
-	for i, s := range values {
-		u.crop[i].SetText(s)
+	for index, value := range values {
+		launcher.crop[index].SetText(value)
 	}
 
-	u.cursor = 2
-	u.hybrid = true
-	u.full = true
-	u.invert = true
-	u.debug = true
-	u.password.SetText("never-write-this")
-	u.submit(false)
+	launcher.cursor = 2
+	launcher.hybrid = true
+	launcher.full = true
+	launcher.invert = true
+	launcher.debug = true
+	launcher.password.SetText("never-write-this")
+	launcher.submit(false)
 
-	if u.failure {
-		t.Fatal(u.status)
+	if launcher.failure {
+		test.Fatal(launcher.status)
 	}
 
-	data, err := os.ReadFile(u.path)
+	data, err := os.ReadFile(launcher.path)
 	if err != nil || strings.Contains(string(data), "never-write-this") {
-		t.Fatal("unexpected credential or missing file", err)
+		test.Fatal("unexpected credential or missing file", err)
 	}
 
 	if runtime.GOOS != "windows" {
-		fi, err := os.Stat(u.path)
+		fi, err := os.Stat(launcher.path)
 		if err != nil || fi.Mode().Perm() != 0600 {
-			t.Fatal("permissions", err)
+			test.Fatal("permissions", err)
 		}
 	}
 
-	u.edit(defaults())
-	u.name.SetText("Second")
-	u.ssh = true
-	u.host.SetText("user@example")
-	u.mode = 1
-	u.backend = 1
-	u.config.SetText("example folder/ssh.conf")
-	u.submit(false)
+	launcher.edit(defaults())
+	launcher.name.SetText("Second")
+	launcher.ssh = true
+	launcher.host.SetText("user@example")
+	launcher.mode = 1
+	launcher.backend = 1
+	launcher.config.SetText("example folder/ssh.conf")
+	launcher.submit(false)
 
-	if u.failure {
-		t.Fatal(u.status)
+	if launcher.failure {
+		test.Fatal(launcher.status)
 	}
 
-	u = newLauncher(home)
-	if u.loadErr != nil {
-		t.Fatal(u.loadErr)
+	launcher = newLauncher(home)
+	if launcher.loadErr != nil {
+		test.Fatal(launcher.loadErr)
 	}
 
-	if len(u.cfg.Profiles) != 2 || u.cfg.Profiles[0] != p || u.original != "Second" || u.mode != 1 || u.backend != 1 {
-		t.Fatalf("%+v", u.cfg)
+	if len(launcher.cfg.Profiles) != 2 || launcher.cfg.Profiles[0] != entry || launcher.original != "Second" || launcher.mode != 1 || launcher.backend != 1 {
+		test.Fatalf("%+v", launcher.cfg)
 	}
 
-	got, err := u.profile()
+	got, err := launcher.profile()
 	if err != nil || !strings.Contains(got.command(), "'example folder/ssh.conf'") {
-		t.Fatal(err, got.command())
+		test.Fatal(err, got.command())
 	}
 
-	u.remove()
+	launcher.remove()
 
-	if !u.confirm || len(u.cfg.Profiles) != 2 {
-		t.Fatal("missing confirmation")
+	if !launcher.confirm || len(launcher.cfg.Profiles) != 2 {
+		test.Fatal("missing confirmation")
 	}
 
-	u.remove()
+	launcher.remove()
 
-	u = newLauncher(home)
-	got, err = u.profile()
+	launcher = newLauncher(home)
+	got, err = launcher.profile()
 
-	if err != nil || got != p || len(u.cfg.Profiles) != 1 {
-		t.Fatal(err, got, u.cfg)
+	if err != nil || got != entry || len(launcher.cfg.Profiles) != 1 {
+		test.Fatal(err, got, launcher.cfg)
 	}
 
-	files, _ := os.ReadDir(filepath.Dir(u.path))
+	files, _ := os.ReadDir(filepath.Dir(launcher.path))
 	if len(files) != 1 {
-		t.Fatal(files)
+		test.Fatal(files)
 	}
 }
 
-func TestProfileCLI(t *testing.T) {
-	p := defaults()
-	p.SSH = "example"
-	p.Cursor = "local"
-	p.Crop = "3440x1440+0+1080"
-	p.Hybrid = true
-	p.Invert = true
-	p.Full = true
-	p.Debug = true
+func TestProfileCLI(test *testing.T) {
+	entry := defaults()
+	entry.SSH = "example"
+	entry.Cursor = "local"
+	entry.Crop = "3440x1440+0+1080"
+	entry.Hybrid = true
+	entry.Invert = true
+	entry.Full = true
+	entry.Debug = true
 
 	var got options
 
 	want := options{
-		addr:        p.Address,
-		sshHost:     p.SSH,
+		addr:        entry.Address,
+		sshHost:     entry.SSH,
 		backend:     "embedded",
-		cursorMode:  p.Cursor,
-		crop:        p.Crop,
+		cursorMode:  entry.Cursor,
+		crop:        entry.Crop,
 		scale:       "contain",
 		hybrid:      true,
 		fullUpdates: true,
@@ -134,28 +134,28 @@ func TestProfileCLI(t *testing.T) {
 		invert:      true,
 	}
 
-	err := newCommand(func(o options) error {
-		got = o
+	err := newCommand(func(opts options) error {
+		got = opts
 
 		return nil
-	}).Run(t.Context(), append([]string{"pane"}, p.args()...))
+	}).Run(test.Context(), append([]string{"pane"}, entry.args()...))
 
 	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatal(err, got)
+		test.Fatal(err, got)
 	}
 
-	if p.validate() != nil {
-		t.Fatal("bad profile")
+	if entry.validate() != nil {
+		test.Fatal("bad profile")
 	}
 
-	p.Crop = "0x1+0+0"
-	if p.validate() == nil {
-		t.Fatal("accepted empty crop")
+	entry.Crop = "0x1+0+0"
+	if entry.validate() == nil {
+		test.Fatal("accepted empty crop")
 	}
 }
 
-func TestBrokenConfigPreserved(t *testing.T) {
-	home := t.TempDir()
+func TestBrokenConfigPreserved(test *testing.T) {
+	home := test.TempDir()
 	path := settingsPath(home)
 
 	os.MkdirAll(filepath.Dir(path), 0700)
@@ -164,34 +164,34 @@ func TestBrokenConfigPreserved(t *testing.T) {
 
 	err := os.WriteFile(path, bad, 0600)
 	if err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
 
-	u := newLauncher(home)
-	if u.loadErr == nil {
-		t.Fatal("accepted invalid file")
+	launcher := newLauncher(home)
+	if launcher.loadErr == nil {
+		test.Fatal("accepted invalid file")
 	}
 
-	u.submit(false)
+	launcher.submit(false)
 
 	got, err := os.ReadFile(path)
 	if err != nil || string(got) != string(bad) {
-		t.Fatal("file overwritten")
+		test.Fatal("file overwritten")
 	}
 }
 
-func TestAliasList(t *testing.T) {
-	home := t.TempDir()
+func TestAliasList(test *testing.T) {
+	home := test.TempDir()
 	dir := filepath.Join(home, ".ssh")
 
 	os.MkdirAll(dir, 0700)
 
 	err := os.WriteFile(filepath.Join(dir, "config"), []byte("Host zeta alpha\n HostName test\nHost *\n User example\n"), 0600)
 	if err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
 
 	if strings.Join(aliases(home), ",") != "alpha,zeta" {
-		t.Fatal(aliases(home))
+		test.Fatal(aliases(home))
 	}
 }

@@ -8,33 +8,33 @@ type packedFrame struct {
 	pixels []byte
 }
 
-func (f *packedFrame) update(c *client, source, dirty image.Rectangle) {
-	if source != f.source {
-		n := source.Dx() * source.Dy() * 4
-		if cap(f.pixels) < n {
-			f.pixels = make([]byte, n)
+func (frame *packedFrame) update(server *client, source, dirty image.Rectangle) {
+	if source != frame.source {
+		bytes := source.Dx() * source.Dy() * 4
+		if cap(frame.pixels) < bytes {
+			frame.pixels = make([]byte, bytes)
 		} else {
-			f.pixels = f.pixels[:n]
+			frame.pixels = frame.pixels[:bytes]
 		}
 
-		f.source = source
+		frame.source = source
 		dirty = source
 	}
 
-	r := source.Intersect(dirty)
-	if r.Empty() {
+	region := source.Intersect(dirty)
+	if region.Empty() {
 		return
 	}
 
-	inStride := 4 * c.bounds.Dx()
+	inStride := 4 * server.bounds.Dx()
 	outStride := 4 * source.Dx()
-	start := r.Min.Sub(source.Min)
-	src := c.offset(r.Min)
+	start := region.Min.Sub(source.Min)
+	src := server.offset(region.Min)
 	dst := start.Y*outStride + 4*start.X
-	n := 4 * r.Dx()
+	rowBytes := 4 * region.Dx()
 
-	for range r.Dy() {
-		copy(f.pixels[dst:dst+n], c.pixels[src:src+n])
+	for range region.Dy() {
+		copy(frame.pixels[dst:dst+rowBytes], server.pixels[src:src+rowBytes])
 
 		src += inStride
 		dst += outStride

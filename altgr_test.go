@@ -8,7 +8,7 @@ type altGrCase struct {
 	want uint32
 }
 
-func TestAltGrText(t *testing.T) {
+func TestAltGrText(test *testing.T) {
 	cases := []altGrCase{
 		{'ß', "\\", '\\'},
 		{'ß', "", '\\'},
@@ -26,59 +26,59 @@ func TestAltGrText(t *testing.T) {
 	for _, tc := range cases {
 		conn := new(recordingConn)
 
-		v := viewer{c: &client{Conn: conn}, pressed: make(map[uint32]uint32)}
-		v.altGr.german = true
+		view := viewer{server: &client{Conn: conn}, pressed: make(map[uint32]uint32)}
+		view.altGr.german = true
 
-		send := func(e keyEvent) {
-			t.Helper()
+		send := func(event keyEvent) {
+			test.Helper()
 
-			err := v.handleKey(e)
+			err := view.handleKey(event)
 			if err != nil {
-				t.Fatal(err)
+				test.Fatal(err)
 			}
 		}
 
 		send(keyEvent{selector: true, down: true})
 		send(keyEvent{base: tc.base, down: true, printable: true})
 
-		err := v.committedText(tc.text)
+		err := view.committedText(tc.text)
 		if err != nil {
-			t.Fatal(err)
+			test.Fatal(err)
 		}
 
 		send(keyEvent{base: tc.base, printable: true})
 		send(keyEvent{selector: true})
 
-		checkKeys(t, conn, stroke{tc.want, true}, stroke{tc.want, false})
+		checkKeys(test, conn, stroke{tc.want, true}, stroke{tc.want, false})
 	}
 }
 
-func TestAltGrFocusAndShortcuts(t *testing.T) {
+func TestAltGrFocusAndShortcuts(test *testing.T) {
 	conn := new(recordingConn)
-	v := viewer{c: &client{Conn: conn}, pressed: make(map[uint32]uint32)}
+	view := viewer{server: &client{Conn: conn}, pressed: make(map[uint32]uint32)}
 
-	send := func(e keyEvent) {
-		t.Helper()
+	send := func(event keyEvent) {
+		test.Helper()
 
-		err := v.handleKey(e)
+		err := view.handleKey(event)
 		if err != nil {
-			t.Fatal(err)
+			test.Fatal(err)
 		}
 	}
 
 	send(keyEvent{base: 'ß', active: true, down: true, printable: true})
 
-	err := v.release()
+	err := view.release()
 	if err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
 
-	err = v.committedText("\\")
+	err = view.committedText("\\")
 	if err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
 
-	checkKeys(t, conn)
+	checkKeys(test, conn)
 
 	keys := []uint32{0xffe3, 0xffe9}
 
@@ -86,14 +86,14 @@ func TestAltGrFocusAndShortcuts(t *testing.T) {
 		send(keyEvent{base: key, down: true})
 		send(keyEvent{base: 'c', printable: true, down: true})
 
-		err = v.committedText("c")
+		err = view.committedText("c")
 		if err != nil {
-			t.Fatal(err)
+			test.Fatal(err)
 		}
 
 		send(keyEvent{base: 'c', printable: true})
 		send(keyEvent{base: key})
 
-		checkKeys(t, conn, stroke{key, true}, stroke{'c', true}, stroke{'c', false}, stroke{key, false})
+		checkKeys(test, conn, stroke{key, true}, stroke{'c', true}, stroke{'c', false}, stroke{key, false})
 	}
 }

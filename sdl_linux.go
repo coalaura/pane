@@ -8,7 +8,7 @@ package main
 enum { NOTHING, QUIT, REDRAW, FOCUS_LOST, FOCUS_GAINED, TEXT, KEY, MOVE, BUTTON, WHEEL, RESET };
 
 typedef struct {
-	int kind, x, y, code, down, repeat, mods, scan;
+	int kind, mouseX, mouseY, code, down, repeat, mods, scan;
 	char text[SDL_TEXTINPUTEVENT_TEXT_SIZE];
 } input;
 
@@ -57,20 +57,20 @@ static input pollInput(void) {
 		break;
 	case SDL_MOUSEMOTION:
 		result.kind = MOVE;
-		result.x = event.motion.x;
-		result.y = event.motion.y;
+		result.mouseX = event.motion.x;
+		result.mouseY = event.motion.y;
 		break;
 	case SDL_MOUSEBUTTONDOWN:
 	case SDL_MOUSEBUTTONUP:
 		result.kind = BUTTON;
 		result.code = event.button.button;
 		result.down = event.type == SDL_MOUSEBUTTONDOWN;
-		result.x = event.button.x;
-		result.y = event.button.y;
+		result.mouseX = event.button.x;
+		result.mouseY = event.button.y;
 		break;
 	case SDL_MOUSEWHEEL:
 		result.kind = WHEEL;
-		SDL_GetMouseState(&result.x, &result.y);
+		SDL_GetMouseState(&result.mouseX, &result.mouseY);
 		result.code = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
 		break;
 	}
@@ -119,7 +119,7 @@ var specialKeys = map[int]uint32{
 	C.SDLK_PRINTSCREEN: 0xff61, C.SDLK_PAUSE: 0xff13, C.SDLK_SCROLLLOCK: 0xff14, C.SDLK_APPLICATION: 0xff67,
 }
 
-func (d *display) open(bounds, src image.Rectangle) error {
+func (screen *display) open(bounds, src image.Rectangle) error {
 	if C.SDL_Init(C.SDL_INIT_VIDEO) != 0 {
 		return sdlError()
 	}
@@ -131,29 +131,29 @@ func (d *display) open(bounds, src image.Rectangle) error {
 
 	flags := C.Uint32(C.SDL_WINDOW_RESIZABLE | C.SDL_WINDOW_ALLOW_HIGHDPI)
 
-	d.window = C.SDL_CreateWindow(name, C.SDL_WINDOWPOS_CENTERED, C.SDL_WINDOWPOS_CENTERED, C.int(size.X), C.int(size.Y), flags)
-	if d.window == nil {
+	screen.window = C.SDL_CreateWindow(name, C.SDL_WINDOWPOS_CENTERED, C.SDL_WINDOWPOS_CENTERED, C.int(size.X), C.int(size.Y), flags)
+	if screen.window == nil {
 		return sdlError()
 	}
 
 	C.SDL_StartTextInput()
 
-	d.renderer = C.SDL_CreateRenderer(d.window, -1, 0)
-	if d.renderer == nil {
+	screen.renderer = C.SDL_CreateRenderer(screen.window, -1, 0)
+	if screen.renderer == nil {
 		return sdlError()
 	}
 
-	d.texture = C.makeTexture(d.renderer, C.int(bounds.Dx()), C.int(bounds.Dy()))
-	if d.texture == nil {
-		C.SDL_DestroyRenderer(d.renderer)
+	screen.texture = C.makeTexture(screen.renderer, C.int(bounds.Dx()), C.int(bounds.Dy()))
+	if screen.texture == nil {
+		C.SDL_DestroyRenderer(screen.renderer)
 
-		d.renderer = C.SDL_CreateRenderer(d.window, -1, C.SDL_RENDERER_SOFTWARE)
-		if d.renderer == nil {
+		screen.renderer = C.SDL_CreateRenderer(screen.window, -1, C.SDL_RENDERER_SOFTWARE)
+		if screen.renderer == nil {
 			return sdlError()
 		}
 
-		d.texture = C.makeTexture(d.renderer, C.int(bounds.Dx()), C.int(bounds.Dy()))
-		if d.texture == nil {
+		screen.texture = C.makeTexture(screen.renderer, C.int(bounds.Dx()), C.int(bounds.Dy()))
+		if screen.texture == nil {
 			return sdlError()
 		}
 	}
@@ -161,86 +161,86 @@ func (d *display) open(bounds, src image.Rectangle) error {
 	return nil
 }
 
-func (d *display) close() {
-	if d.usingRemote {
+func (screen *display) close() {
+	if screen.usingRemote {
 		C.SDL_ShowCursor(C.SDL_ENABLE)
 	}
 
-	if d.cursor != nil {
-		C.SDL_DestroyTexture(d.cursor)
+	if screen.cursor != nil {
+		C.SDL_DestroyTexture(screen.cursor)
 	}
 
-	if d.texture != nil {
-		C.SDL_DestroyTexture(d.texture)
+	if screen.texture != nil {
+		C.SDL_DestroyTexture(screen.texture)
 	}
 
-	if d.renderer != nil {
-		C.SDL_DestroyRenderer(d.renderer)
+	if screen.renderer != nil {
+		C.SDL_DestroyRenderer(screen.renderer)
 	}
 
-	if d.window != nil {
-		C.SDL_DestroyWindow(d.window)
+	if screen.window != nil {
+		C.SDL_DestroyWindow(screen.window)
 	}
 
 	C.SDL_Quit()
 }
 
-func (d *display) title(title string) {
-	s := C.CString(title)
-	defer C.free(unsafe.Pointer(s))
+func (screen *display) title(title string) {
+	caption := C.CString(title)
+	defer C.free(unsafe.Pointer(caption))
 
-	C.SDL_SetWindowTitle(d.window, s)
+	C.SDL_SetWindowTitle(screen.window, caption)
 }
 
-func (d *display) layout(src image.Rectangle) layout {
+func (screen *display) layout(src image.Rectangle) layout {
 	var (
-		w C.int
-		h C.int
-		x C.int
-		y C.int
+		width  C.int
+		height C.int
+		left   C.int
+		top    C.int
 	)
 
-	C.SDL_GetWindowSize(d.window, &w, &h)
-	C.SDL_GetRendererOutputSize(d.renderer, &x, &y)
+	C.SDL_GetWindowSize(screen.window, &width, &height)
+	C.SDL_GetRendererOutputSize(screen.renderer, &left, &top)
 
-	return fit(src, image.Pt(int(w), int(h)), image.Pt(int(x), int(y)))
+	return fit(src, image.Pt(int(width), int(height)), image.Pt(int(left), int(top)))
 }
 
-func (d *display) upload(c *client, dirty image.Rectangle) error {
+func (screen *display) upload(server *client, dirty image.Rectangle) error {
 	if dirty.Empty() {
 		return nil
 	}
 
-	r := rect(dirty)
-	if C.SDL_UpdateTexture(d.texture, &r, unsafe.Pointer(&c.pixels[c.offset(dirty.Min)]), C.int(c.bounds.Dx()*4)) != 0 {
+	region := rect(dirty)
+	if C.SDL_UpdateTexture(screen.texture, &region, unsafe.Pointer(&server.pixels[server.offset(dirty.Min)]), C.int(server.bounds.Dx()*4)) != 0 {
 		return sdlError()
 	}
 
 	return nil
 }
 
-func (d *display) draw(l layout, selection image.Rectangle, m lens) error {
-	C.SDL_SetRenderDrawColor(d.renderer, 0, 0, 0, 255)
-	C.SDL_RenderClear(d.renderer)
+func (screen *display) draw(placement layout, selection image.Rectangle, detail lens) error {
+	C.SDL_SetRenderDrawColor(screen.renderer, 0, 0, 0, 255)
+	C.SDL_RenderClear(screen.renderer)
 
-	if !l.dst.Empty() {
-		src := rect(l.src)
-		dst := rect(l.dst)
+	if !placement.dst.Empty() {
+		src := rect(placement.src)
+		dst := rect(placement.dst)
 
-		if C.SDL_RenderCopy(d.renderer, d.texture, &src, &dst) != 0 {
+		if C.SDL_RenderCopy(screen.renderer, screen.texture, &src, &dst) != 0 {
 			return sdlError()
 		}
 
-		if d.usingRemote && d.cursor != nil {
-			origin := d.pointer.Sub(d.state.shape.hot)
-			dstCursor := rect(image.Rectangle{Min: origin, Max: origin.Add(d.state.shape.size)})
+		if screen.usingRemote && screen.cursor != nil {
+			origin := screen.pointer.Sub(screen.state.shape.hot)
+			dstCursor := rect(image.Rectangle{Min: origin, Max: origin.Add(screen.state.shape.size)})
 
-			if C.SDL_RenderSetClipRect(d.renderer, &dst) != 0 {
+			if C.SDL_RenderSetClipRect(screen.renderer, &dst) != 0 {
 				return sdlError()
 			}
 
-			result := C.SDL_RenderCopy(d.renderer, d.cursor, nil, &dstCursor)
-			C.SDL_RenderSetClipRect(d.renderer, nil)
+			result := C.SDL_RenderCopy(screen.renderer, screen.cursor, nil, &dstCursor)
+			C.SDL_RenderSetClipRect(screen.renderer, nil)
 
 			if result != 0 {
 				return sdlError()
@@ -248,150 +248,150 @@ func (d *display) draw(l layout, selection image.Rectangle, m lens) error {
 		}
 
 		if !selection.Empty() {
-			box := rect(selection.Intersect(l.dst))
+			box := rect(selection.Intersect(placement.dst))
 
-			C.SDL_SetRenderDrawColor(d.renderer, 64, 255, 190, 255)
-			C.SDL_RenderDrawRect(d.renderer, &box)
+			C.SDL_SetRenderDrawColor(screen.renderer, 64, 255, 190, 255)
+			C.SDL_RenderDrawRect(screen.renderer, &box)
 		}
 	}
 
-	if !m.box.Empty() {
-		bg := rect(m.box.Inset(-2))
-		C.SDL_SetRenderDrawColor(d.renderer, 0, 0, 0, 255)
-		C.SDL_RenderFillRect(d.renderer, &bg)
+	if !detail.box.Empty() {
+		bg := rect(detail.box.Inset(-2))
+		C.SDL_SetRenderDrawColor(screen.renderer, 0, 0, 0, 255)
+		C.SDL_RenderFillRect(screen.renderer, &bg)
 
-		src := rect(m.src)
-		dst := rect(m.dst)
+		src := rect(detail.src)
+		dst := rect(detail.dst)
 
-		C.SDL_SetTextureScaleMode(d.texture, C.SDL_ScaleModeNearest)
+		C.SDL_SetTextureScaleMode(screen.texture, C.SDL_ScaleModeNearest)
 
-		result := C.SDL_RenderCopy(d.renderer, d.texture, &src, &dst)
+		result := C.SDL_RenderCopy(screen.renderer, screen.texture, &src, &dst)
 
-		C.SDL_SetTextureScaleMode(d.texture, C.SDL_ScaleModeLinear)
+		C.SDL_SetTextureScaleMode(screen.texture, C.SDL_ScaleModeLinear)
 
 		if result != 0 {
 			return sdlError()
 		}
 
-		for _, mark := range m.marks() {
+		for _, mark := range detail.marks() {
 			outline := rect(mark.Inset(-1))
-			r := rect(mark)
+			region := rect(mark)
 
-			C.SDL_SetRenderDrawColor(d.renderer, 0, 0, 0, 255)
-			C.SDL_RenderDrawRect(d.renderer, &outline)
-			C.SDL_SetRenderDrawColor(d.renderer, 255, 255, 255, 255)
-			C.SDL_RenderDrawRect(d.renderer, &r)
+			C.SDL_SetRenderDrawColor(screen.renderer, 0, 0, 0, 255)
+			C.SDL_RenderDrawRect(screen.renderer, &outline)
+			C.SDL_SetRenderDrawColor(screen.renderer, 255, 255, 255, 255)
+			C.SDL_RenderDrawRect(screen.renderer, &region)
 		}
 	}
 
-	C.SDL_RenderPresent(d.renderer)
+	C.SDL_RenderPresent(screen.renderer)
 
 	return nil
 }
 
-func (d *display) fullscreen() error {
+func (screen *display) fullscreen() error {
 	var flags C.Uint32
 
-	if C.SDL_GetWindowFlags(d.window)&C.SDL_WINDOW_FULLSCREEN == 0 {
+	if C.SDL_GetWindowFlags(screen.window)&C.SDL_WINDOW_FULLSCREEN == 0 {
 		flags = C.SDL_WINDOW_FULLSCREEN_DESKTOP
 	}
 
-	if C.SDL_SetWindowFullscreen(d.window, flags) != 0 {
+	if C.SDL_SetWindowFullscreen(screen.window, flags) != 0 {
 		return sdlError()
 	}
 
 	return nil
 }
 
-func (v *viewer) event(i C.input) error {
-	p := image.Pt(int(i.x), int(i.y))
-	down := i.down != 0
+func (view *viewer) event(input C.input) error {
+	point := image.Pt(int(input.mouseX), int(input.mouseY))
+	down := input.down != 0
 
-	switch i.kind {
+	switch input.kind {
 	case C.QUIT:
 		return errQuit
 	case C.RESET:
 		return fmt.Errorf("graphics device reset, please reconnect")
 	case C.FOCUS_LOST:
-		v.focusLost = true
-		v.pick.dragging = false
+		view.focusLost = true
+		view.pick.dragging = false
 
-		return v.release()
+		return view.release()
 	case C.FOCUS_GAINED:
-		if !v.focusLost {
+		if !view.focusLost {
 			return nil
 		}
 
-		v.focusLost = false
-		if !v.selecting {
-			return v.resetShift()
+		view.focusLost = false
+		if !view.selecting {
+			return view.resetShift()
 		}
 
 		return nil
 	case C.TEXT:
-		if v.selecting || !v.altGr.waiting {
+		if view.selecting || !view.altGr.waiting {
 			return nil
 		}
 
-		return v.committedText(C.GoString(&i.text[0]))
+		return view.committedText(C.GoString(&input.text[0]))
 	case C.KEY:
-		switch i.code {
+		switch input.code {
 		case C.SDLK_F11:
-			if down && i.repeat == 0 {
-				return v.fullscreen()
+			if down && input.repeat == 0 {
+				return view.fullscreen()
 			}
 
 			return nil
 		case C.SDLK_F9:
-			if down && i.repeat == 0 {
-				v.snap()
+			if down && input.repeat == 0 {
+				view.snap()
 			}
 
 			return nil
 		case C.SDLK_F8:
-			if down && i.repeat == 0 {
-				return v.selectMode(!v.selecting)
+			if down && input.repeat == 0 {
+				return view.selectMode(!view.selecting)
 			}
 
 			return nil
 		case C.SDLK_ESCAPE:
-			if v.selecting && down {
-				return v.selectMode(false)
+			if view.selecting && down {
+				return view.selectMode(false)
 			}
 		}
 
-		if v.selecting {
+		if view.selecting {
 			if down {
-				return v.selectionKey(keysym(int(i.code)), i.repeat != 0)
+				return view.selectionKey(keysym(int(input.code)), input.repeat != 0)
 			}
 
 			return nil
 		}
 
-		if down && i.repeat != 0 && v.localRepeat(keysym(int(i.code))) {
+		if down && input.repeat != 0 && view.localRepeat(keysym(int(input.code))) {
 			return nil
 		}
 
 		mods := modifiers{
-			left:  i.mods&C.KMOD_LSHIFT != 0,
-			right: i.mods&C.KMOD_RSHIFT != 0,
-			caps:  i.mods&C.KMOD_CAPS != 0,
+			left:  input.mods&C.KMOD_LSHIFT != 0,
+			right: input.mods&C.KMOD_RSHIFT != 0,
+			caps:  input.mods&C.KMOD_CAPS != 0,
 		}
 
-		selector := i.code == C.SDLK_RALT || i.code == C.SDLK_MODE || i.scan == C.SDL_SCANCODE_RALT || i.scan == C.SDL_SCANCODE_MODE
-		active := i.mods&(C.KMOD_RALT|C.KMOD_MODE) != 0
-		printable := i.code >= 32 && i.code <= 0x10ffff && i.code != 127
+		selector := input.code == C.SDLK_RALT || input.code == C.SDLK_MODE || input.scan == C.SDL_SCANCODE_RALT || input.scan == C.SDL_SCANCODE_MODE
+		active := input.mods&(C.KMOD_RALT|C.KMOD_MODE) != 0
+		printable := input.code >= 32 && input.code <= 0x10ffff && input.code != 127
 
-		if i.code == C.SDLK_UNKNOWN {
-			printable = i.scan >= C.SDL_SCANCODE_A && i.scan <= C.SDL_SCANCODE_SLASH || i.scan == C.SDL_SCANCODE_NONUSBACKSLASH
+		if input.code == C.SDLK_UNKNOWN {
+			printable = input.scan >= C.SDL_SCANCODE_A && input.scan <= C.SDL_SCANCODE_SLASH || input.scan == C.SDL_SCANCODE_NONUSBACKSLASH
 		}
 
-		if down && printable && (active || v.altGr.held) {
-			v.altGr.german = C.SDL_GetKeyFromScancode(C.SDL_SCANCODE_MINUS) == 'ß'
+		if down && printable && (active || view.altGr.held) {
+			view.altGr.german = C.SDL_GetKeyFromScancode(C.SDL_SCANCODE_MINUS) == 'ß'
 		}
 
-		return v.handleKey(keyEvent{
-			base:      keysym(int(i.code)),
+		return view.handleKey(keyEvent{
+			base:      keysym(int(input.code)),
 			down:      down,
 			selector:  selector,
 			active:    active,
@@ -399,59 +399,59 @@ func (v *viewer) event(i C.input) error {
 			mods:      mods,
 		})
 	case C.MOVE, C.BUTTON, C.WHEEL:
-		l := v.layout(v.source())
-		if l.dst.Empty() {
+		placement := view.layout(view.source())
+		if placement.dst.Empty() {
 			return nil
 		}
 
-		if v.selecting {
-			if i.kind == C.MOVE {
-				v.pick.move(l, p)
+		if view.selecting {
+			if input.kind == C.MOVE {
+				view.pick.move(placement, point)
 			}
 
-			if i.kind == C.BUTTON && i.code == 1 {
+			if input.kind == C.BUTTON && input.code == 1 {
 				if down {
-					if v.pick.begin(l, p) {
-						v.title(v.pick.title())
+					if view.pick.begin(placement, point) {
+						view.title(view.pick.title())
 					}
 				} else {
-					v.finishSelection(l, p)
+					view.finishSelection(placement, point)
 				}
 			}
 
 			return nil
 		}
 
-		if i.kind == C.WHEEL {
-			return v.wheel(l, p, int(i.code))
+		if input.kind == C.WHEEL {
+			return view.wheel(placement, point, int(input.code))
 		}
 
 		button := 0
 
-		if i.kind == C.BUTTON {
-			button = int(i.code)
+		if input.kind == C.BUTTON {
+			button = int(input.code)
 		}
 
-		return v.mouse(l, p, button, down)
+		return view.mouse(placement, point, button, down)
 	}
 
 	return nil
 }
 
-func (v *viewer) poll() (bool, error) {
+func (view *viewer) poll() (bool, error) {
 	redraw := false
 
 	for range 128 {
-		i := C.pollInput()
-		if i.kind == C.NOTHING {
+		input := C.pollInput()
+		if input.kind == C.NOTHING {
 			break
 		}
 
-		if i.kind != C.MOVE || v.selecting {
+		if input.kind != C.MOVE || view.selecting {
 			redraw = true
 		}
 
-		err := v.event(i)
+		err := view.event(input)
 		if err != nil {
 			return false, err
 		}
@@ -460,27 +460,27 @@ func (v *viewer) poll() (bool, error) {
 	return redraw, nil
 }
 
-func (v *viewer) updateCursor(next *cursorShape) (bool, error) {
-	if v.localCursor {
+func (view *viewer) updateCursor(next *cursorShape) (bool, error) {
+	if view.localCursor {
 		return false, nil
 	}
 
-	changed := !v.c.serverCursor && v.state.advance(next, time.Now())
+	changed := !view.server.serverCursor && view.state.advance(next, time.Now())
 	if changed {
-		shape := v.state.shape
+		shape := view.state.shape
 
-		if v.cursor != nil {
-			C.SDL_DestroyTexture(v.cursor)
-			v.cursor = nil
+		if view.cursor != nil {
+			C.SDL_DestroyTexture(view.cursor)
+			view.cursor = nil
 		}
 
 		if shape != nil {
-			w := C.int(shape.size.X)
-			h := C.int(shape.size.Y)
+			width := C.int(shape.size.X)
+			height := C.int(shape.size.Y)
 
-			v.cursor = C.SDL_CreateTexture(v.renderer, C.SDL_PIXELFORMAT_BGRA32, C.SDL_TEXTUREACCESS_STATIC, w, h)
-			if v.cursor == nil || C.SDL_SetTextureBlendMode(v.cursor, C.SDL_BLENDMODE_BLEND) != 0 ||
-				C.SDL_UpdateTexture(v.cursor, nil, unsafe.Pointer(&shape.pixels[0]), 4*w) != 0 {
+			view.cursor = C.SDL_CreateTexture(view.renderer, C.SDL_PIXELFORMAT_BGRA32, C.SDL_TEXTUREACCESS_STATIC, width, height)
+			if view.cursor == nil || C.SDL_SetTextureBlendMode(view.cursor, C.SDL_BLENDMODE_BLEND) != 0 ||
+				C.SDL_UpdateTexture(view.cursor, nil, unsafe.Pointer(&shape.pixels[0]), 4*width) != 0 {
 				return false, sdlError()
 			}
 		}
@@ -488,31 +488,31 @@ func (v *viewer) updateCursor(next *cursorShape) (bool, error) {
 
 	remote := false
 
-	if (v.c.serverCursor || v.cursor != nil) && !v.selecting && C.SDL_GetMouseFocus() == v.window {
+	if (view.server.serverCursor || view.cursor != nil) && !view.selecting && C.SDL_GetMouseFocus() == view.window {
 		var (
-			x C.int
-			y C.int
+			left C.int
+			top  C.int
 		)
 
-		C.SDL_GetMouseState(&x, &y)
+		C.SDL_GetMouseState(&left, &top)
 
-		l := v.layout(v.crop)
-		if !l.dst.Empty() {
-			p := l.pixel(image.Pt(int(x), int(y)))
-			remote = p.In(l.dst)
+		placement := view.layout(view.crop)
+		if !placement.dst.Empty() {
+			point := placement.pixel(image.Pt(int(left), int(top)))
+			remote = point.In(placement.dst)
 
-			if remote && p != v.pointer {
-				v.pointer = p
-				if v.cursor != nil {
+			if remote && point != view.pointer {
+				view.pointer = point
+				if view.cursor != nil {
 					changed = true
 				}
 			}
 		}
 	}
 
-	if remote != v.usingRemote {
-		v.usingRemote = remote
-		if v.c.debugCursor {
+	if remote != view.usingRemote {
+		view.usingRemote = remote
+		if view.server.debugCursor {
 			fmt.Printf("cursor: local pointer visible=%t\n", !remote)
 		}
 
@@ -528,15 +528,15 @@ func (v *viewer) updateCursor(next *cursorShape) (bool, error) {
 	return changed, nil
 }
 
-func (d *display) fitWindow(src image.Rectangle, limit sizeLimit) {
-	if C.SDL_GetWindowFlags(d.window)&(C.SDL_WINDOW_MAXIMIZED|C.SDL_WINDOW_MINIMIZED|C.SDL_WINDOW_FULLSCREEN) != 0 {
+func (screen *display) fitWindow(src image.Rectangle, limit sizeLimit) {
+	if C.SDL_GetWindowFlags(screen.window)&(C.SDL_WINDOW_MAXIMIZED|C.SDL_WINDOW_MINIMIZED|C.SDL_WINDOW_FULLSCREEN) != 0 {
 		return
 	}
 
 	bounds := image.Pt(defaultWidth, defaultHeight)
 
 	if limit == currentSize {
-		bounds = d.layout(src).window
+		bounds = screen.layout(src).window
 	}
 
 	size := windowSize(src, bounds)
@@ -544,41 +544,41 @@ func (d *display) fitWindow(src image.Rectangle, limit sizeLimit) {
 		return
 	}
 
-	C.SDL_SetWindowSize(d.window, C.int(size.X), C.int(size.Y))
+	C.SDL_SetWindowSize(screen.window, C.int(size.X), C.int(size.Y))
 }
 
-func (d *display) mousePosition() image.Point {
+func (screen *display) mousePosition() image.Point {
 	var (
-		x C.int
-		y C.int
+		left C.int
+		top  C.int
 	)
 
-	C.SDL_GetMouseState(&x, &y)
+	C.SDL_GetMouseState(&left, &top)
 
-	return image.Pt(int(x), int(y))
+	return image.Pt(int(left), int(top))
 }
 
 func sdlError() error {
 	return fmt.Errorf("SDL: %s", C.GoString(C.SDL_GetError()))
 }
 
-func rect(r image.Rectangle) C.SDL_Rect {
-	return C.SDL_Rect{x: C.int(r.Min.X), y: C.int(r.Min.Y), w: C.int(r.Dx()), h: C.int(r.Dy())}
+func rect(region image.Rectangle) C.SDL_Rect {
+	return C.SDL_Rect{x: C.int(region.Min.X), y: C.int(region.Min.Y), w: C.int(region.Dx()), h: C.int(region.Dy())}
 }
 
 // Printable SDL key codes already match Latin-1 X keysyms.
-func keysym(k int) uint32 {
-	if (k >= 32 && k <= 126) || (k >= 160 && k <= 255) {
-		return uint32(k)
+func keysym(code int) uint32 {
+	if (code >= 32 && code <= 126) || (code >= 160 && code <= 255) {
+		return uint32(code)
 	}
 
-	if k >= C.SDLK_F1 && k <= C.SDLK_F12 {
-		return uint32(0xffbe + k - C.SDLK_F1)
+	if code >= C.SDLK_F1 && code <= C.SDLK_F12 {
+		return uint32(0xffbe + code - C.SDLK_F1)
 	}
 
-	if k >= C.SDLK_KP_1 && k <= C.SDLK_KP_9 {
-		return uint32(0xffb1 + k - C.SDLK_KP_1)
+	if code >= C.SDLK_KP_1 && code <= C.SDLK_KP_9 {
+		return uint32(0xffb1 + code - C.SDLK_KP_1)
 	}
 
-	return specialKeys[k]
+	return specialKeys[code]
 }

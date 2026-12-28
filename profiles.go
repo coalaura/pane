@@ -16,28 +16,30 @@ import (
 )
 
 type settings struct {
+	HideGrid bool      `yaml:"hide-grid,omitempty"`
 	Last     string    `yaml:"last"`
 	Profiles []profile `yaml:"profiles"`
 }
 
 type profile struct {
-	Name    string `yaml:"name"`
-	Address string `yaml:"address"`
-	SSH     string `yaml:"ssh,omitempty"`
-	Backend string `yaml:"ssh-backend,omitempty"`
-	Config  string `yaml:"ssh-config,omitempty"`
-	Hybrid  bool   `yaml:"require-hybrid,omitempty"`
-	Select  bool   `yaml:"select,omitempty"`
-	Crop    string `yaml:"crop,omitempty"`
-	Cursor  string `yaml:"cursor"`
-	Invert  bool   `yaml:"invert-scroll,omitempty"`
-	Full    bool   `yaml:"full-updates,omitempty"`
-	Debug   bool   `yaml:"debug-cursor,omitempty"`
-	Scale   string `yaml:"scale"`
+	Desktop *desktopLayout `yaml:"desktop,omitempty"`
+	Name    string         `yaml:"name"`
+	Address string         `yaml:"address"`
+	SSH     string         `yaml:"ssh,omitempty"`
+	Backend string         `yaml:"ssh-backend,omitempty"`
+	Config  string         `yaml:"ssh-config,omitempty"`
+	Hybrid  bool           `yaml:"require-hybrid,omitempty"`
+	Select  bool           `yaml:"select,omitempty"`
+	Crop    string         `yaml:"crop,omitempty"`
+	Cursor  string         `yaml:"cursor"`
+	Invert  bool           `yaml:"invert-scroll,omitempty"`
+	Full    bool           `yaml:"full-updates,omitempty"`
+	Debug   bool           `yaml:"debug-cursor,omitempty"`
+	Scale   string         `yaml:"scale"`
 }
 
-func (s settings) save(path string) error {
-	data, err := yaml.Marshal(s)
+func (cfg settings) save(path string) error {
+	data, err := yaml.Marshal(cfg)
 	if err != nil {
 		return err
 	}
@@ -49,15 +51,15 @@ func (s settings) save(path string) error {
 		return err
 	}
 
-	f, err := os.CreateTemp(dir, ".pane-*")
+	file, err := os.CreateTemp(dir, ".pane-*")
 	if err != nil {
 		return err
 	}
 
-	defer os.Remove(f.Name())
+	defer os.Remove(file.Name())
 
-	_, err = f.Write(data)
-	closeErr := f.Close()
+	_, err = file.Write(data)
+	closeErr := file.Close()
 
 	if err != nil {
 		return err
@@ -67,70 +69,70 @@ func (s settings) save(path string) error {
 		return closeErr
 	}
 
-	return os.Rename(f.Name(), path)
+	return os.Rename(file.Name(), path)
 }
 
-func (s settings) index(name string) int {
-	return slices.IndexFunc(s.Profiles, func(p profile) bool {
-		return p.Name == name
+func (cfg settings) index(name string) int {
+	return slices.IndexFunc(cfg.Profiles, func(entry profile) bool {
+		return entry.Name == name
 	})
 }
 
 // Keep the current settings intact until the draft is saved.
-func (s settings) with(old string, p profile) (settings, error) {
-	i := s.index(old)
-	j := s.index(p.Name)
+func (cfg settings) with(old string, entry profile) (settings, error) {
+	index := cfg.index(old)
+	duplicateIndex := cfg.index(entry.Name)
 
-	if j >= 0 && j != i {
-		return s, fmt.Errorf("a profile named %q already exists", p.Name)
+	if duplicateIndex >= 0 && duplicateIndex != index {
+		return cfg, fmt.Errorf("a profile named %q already exists", entry.Name)
 	}
 
-	s.Profiles = slices.Clone(s.Profiles)
+	cfg.Profiles = slices.Clone(cfg.Profiles)
 
-	if i < 0 {
-		s.Profiles = append(s.Profiles, p)
+	if index < 0 {
+		cfg.Profiles = append(cfg.Profiles, entry)
 	} else {
-		s.Profiles[i] = p
+		cfg.Profiles[index] = entry
 	}
 
-	s.Last = p.Name
+	cfg.Last = entry.Name
 
-	return s, nil
+	return cfg, nil
 }
 
-func (p profile) validate() error {
-	host, port, err := net.SplitHostPort(p.Address)
-	n, e := strconv.Atoi(port)
+func (entry profile) validate() error {
+	host, port, err := net.SplitHostPort(entry.Address)
+	number, parseErr := strconv.Atoi(port)
 
-	if err != nil || host == "" || e != nil || n < 1 || n > 65535 {
+	if err != nil || host == "" || parseErr != nil || number < 1 || number > 65535 {
 		return errors.New("enter an address with a port, e.g. 127.0.0.1:5900")
 	}
 
-	if p.SSH != "" && (strings.HasPrefix(p.SSH, "-") || strings.ContainsAny(p.SSH, " \t\r\n")) {
+	if entry.SSH != "" && (strings.HasPrefix(entry.SSH, "-") || strings.ContainsAny(entry.SSH, " \t\r\n")) {
 		return errors.New("enter a valid SSH host alias or user@host")
 	}
 
-	if p.Config != "" && (p.Backend != "system" || p.SSH == "") {
+	if entry.Config != "" && (entry.Backend != "system" || entry.SSH == "") {
 		return errors.New("a custom SSH config requires system SSH")
 	}
 
-	if p.Hybrid && (p.Backend != "embedded" || p.SSH == "") {
+	if entry.Hybrid && (entry.Backend != "embedded" || entry.SSH == "") {
 		return errors.New("hybrid key exchange requires embedded SSH")
 	}
 
-	if p.Crop != "" {
-		m := geometry.FindStringSubmatch(p.Crop)
-		if m == nil {
+	if entry.Crop != "" {
+		matches := geometry.FindStringSubmatch(entry.Crop)
+		if matches == nil {
 			return errors.New("fill in width, height, X and Y")
 		}
 
-		var v [4]int
+		var coordinates [4]int
 
-		for i := range v {
-			v[i], _ = strconv.Atoi(m[i+1])
+		for index := range coordinates {
+			coordinates[index], _ = strconv.Atoi(matches[index+1])
 		}
 
-		if v[0] == 0 || v[1] == 0 || v[0]+v[2] > 65535 || v[1]+v[3] > 65535 {
+		if coordinates[0] == 0 || coordinates[1] == 0 || coordinates[0]+coordinates[2] > 65535 || coordinates[1]+coordinates[3] > 65535 {
 			return errors.New("crop dimensions must be positive and fit within 65535 pixels")
 		}
 	}
@@ -138,56 +140,56 @@ func (p profile) validate() error {
 	return nil
 }
 
-func (p profile) args() []string {
-	a := []string{p.Address}
+func (entry profile) args() []string {
+	args := []string{entry.Address}
 
-	if p.SSH != "" {
-		a = append(a, "--ssh", p.SSH)
+	if entry.SSH != "" {
+		args = append(args, "--ssh", entry.SSH)
 
-		if p.Backend == "system" {
-			a = append(a, "--ssh-backend", "system")
+		if entry.Backend == "system" {
+			args = append(args, "--ssh-backend", "system")
 		}
 
-		if p.Config != "" {
-			a = append(a, "--ssh-config", p.Config)
+		if entry.Config != "" {
+			args = append(args, "--ssh-config", entry.Config)
 		}
 
-		if p.Hybrid {
-			a = append(a, "--require-hybrid")
+		if entry.Hybrid {
+			args = append(args, "--require-hybrid")
 		}
 	}
 
-	if p.Crop != "" {
-		a = append(a, "--crop", p.Crop)
+	if entry.Crop != "" {
+		args = append(args, "--crop", entry.Crop)
 	}
 
-	if p.Select {
-		a = append(a, "--select")
+	if entry.Select {
+		args = append(args, "--select")
 	}
 
-	if p.Cursor != "software" {
-		a = append(a, "--cursor", p.Cursor)
+	if entry.Cursor != "software" {
+		args = append(args, "--cursor", entry.Cursor)
 	}
 
-	if p.Invert {
-		a = append(a, "--invert-scroll")
+	if entry.Invert {
+		args = append(args, "--invert-scroll")
 	}
 
-	if p.Full {
-		a = append(a, "--full-updates")
+	if entry.Full {
+		args = append(args, "--full-updates")
 	}
 
-	if p.Debug {
-		a = append(a, "--debug-cursor")
+	if entry.Debug {
+		args = append(args, "--debug-cursor")
 	}
 
-	return a
+	return args
 }
 
-func (p profile) command() string {
-	a := p.args()
+func (entry profile) command() string {
+	args := entry.args()
 
-	for i, arg := range a {
+	for index, arg := range args {
 		if arg != "" && strings.Trim(arg, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:@/+") == "" {
 			continue
 		}
@@ -198,10 +200,10 @@ func (p profile) command() string {
 			escape = "''"
 		}
 
-		a[i] = "'" + strings.ReplaceAll(arg, "'", escape) + "'"
+		args[index] = "'" + strings.ReplaceAll(arg, "'", escape) + "'"
 	}
 
-	return "pane " + strings.Join(a, " ")
+	return "pane " + strings.Join(args, " ")
 }
 
 func defaults() profile {
@@ -222,47 +224,47 @@ func loadSettings(path string) (settings, error) {
 		return settings{}, err
 	}
 
-	var s settings
+	var cfg settings
 
-	err = yaml.UnmarshalWithOptions(data, &s, yaml.Strict())
+	err = yaml.UnmarshalWithOptions(data, &cfg, yaml.Strict())
 	if err != nil {
 		return settings{}, err
 	}
 
-	seen := make(map[string]bool, len(s.Profiles))
+	seen := make(map[string]bool, len(cfg.Profiles))
 	fallback := defaults()
 
-	for i := range s.Profiles {
-		p := &s.Profiles[i]
-		p.Name = strings.TrimSpace(p.Name)
+	for index := range cfg.Profiles {
+		entry := &cfg.Profiles[index]
+		entry.Name = strings.TrimSpace(entry.Name)
 
-		if p.Name == "" || seen[p.Name] {
+		if entry.Name == "" || seen[entry.Name] {
 			return settings{}, errors.New("profile names must be nonempty and unique")
 		}
 
-		seen[p.Name] = true
+		seen[entry.Name] = true
 
-		if p.Scale == "" {
-			p.Scale = fallback.Scale
+		if entry.Scale == "" {
+			entry.Scale = fallback.Scale
 		}
 
-		if p.Cursor == "" {
-			p.Cursor = fallback.Cursor
+		if entry.Cursor == "" {
+			entry.Cursor = fallback.Cursor
 		}
 
-		if p.Backend == "" {
-			p.Backend = fallback.Backend
+		if entry.Backend == "" {
+			entry.Backend = fallback.Backend
 		}
 
-		validCursor := slices.Contains([]string{"local", "software", "server"}, p.Cursor)
-		validBackend := p.Backend == "embedded" || p.Backend == "system"
+		validCursor := slices.Contains([]string{"local", "software", "server"}, entry.Cursor)
+		validBackend := entry.Backend == "embedded" || entry.Backend == "system"
 
-		if p.Scale != "contain" || !validCursor || !validBackend {
-			return settings{}, fmt.Errorf("unsupported option in profile %q", p.Name)
+		if entry.Scale != "contain" || !validCursor || !validBackend {
+			return settings{}, fmt.Errorf("unsupported option in profile %q", entry.Name)
 		}
 	}
 
-	return s, nil
+	return cfg, nil
 }
 
 func aliases(home string) []string {

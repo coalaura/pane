@@ -19,9 +19,9 @@ type tunnel struct {
 	transport *ssh.Client
 }
 
-func (t *tunnel) Close() error {
-	err := t.Conn.Close()
-	t.transport.Close()
+func (forwarder *tunnel) Close() error {
+	err := forwarder.Conn.Close()
+	forwarder.transport.Close()
 
 	return err
 }
@@ -130,8 +130,8 @@ func (ui sessionUI) embeddedSSH(home, host, destination string, requireHybrid bo
 	client := ssh.NewClient(conn, chans, requests)
 
 	if meta, ok := conn.(ssh.AlgorithmsConnMetadata); ok {
-		a := meta.Algorithms()
-		fmt.Fprintf(os.Stderr, "SSH %s  KEX %s  host key %s\n", addr, a.KeyExchange, a.HostKey)
+		algorithms := meta.Algorithms()
+		fmt.Fprintf(os.Stderr, "SSH %s  KEX %s  host key %s\n", addr, algorithms.KeyExchange, algorithms.HostKey)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)

@@ -5,112 +5,112 @@ import (
 	"testing"
 )
 
-func TestPixelCrop(t *testing.T) {
+func TestPixelCrop(test *testing.T) {
 	bounds := image.Rect(0, 0, 6000, 2520)
 
 	scales := []int{1, 2}
 
 	for _, dpi := range scales {
 		size := image.Pt(1200, 504)
-		l := fit(bounds, size, size.Mul(dpi))
+		placement := fit(bounds, size, size.Mul(dpi))
 
-		var s selection
+		var pick selection
 
-		s.begin(l, image.Pt(0, 216))
-		s.finish(l, image.Pt(687, 503))
+		pick.begin(placement, image.Pt(0, 216))
+		pick.finish(placement, image.Pt(687, 503))
 
-		if !s.reviewing {
-			t.Fatal("missing review")
+		if !pick.reviewing {
+			test.Fatal("missing review")
 		}
 
 		// The mouse can reach 3437 or 3442 at this scale. Choose 3439.
-		s.adjust(0xff53, bounds)
-		s.adjust(0xff53, bounds)
-		s.move(l, image.Pt(700, 300))
+		pick.adjust(0xff53, bounds)
+		pick.adjust(0xff53, bounds)
+		pick.move(placement, image.Pt(700, 300))
 
-		if s.active != image.Pt(3439, 2519) {
-			t.Fatal(s.active)
+		if pick.active != image.Pt(3439, 2519) {
+			test.Fatal(pick.active)
 		}
 
-		s.adjust(0xff09, bounds)
-		s.adjust(0xff52, bounds)
-		s.adjust(0xff52, bounds)
+		pick.adjust(0xff09, bounds)
+		pick.adjust(0xff52, bounds)
+		pick.adjust(0xff52, bounds)
 
-		crop := describe(s.rect())
+		crop := describe(pick.rect())
 		if crop != "3440x1440+0+1080" {
-			t.Fatal(crop)
+			test.Fatal(crop)
 		}
 
 		windows := []image.Point{size, image.Pt(900, 600)}
 
 		for _, window := range windows {
-			_, m := s.overlay(fit(bounds, window, window.Mul(dpi)))
+			_, detail := pick.overlay(fit(bounds, window, window.Mul(dpi)))
 
-			got := m.src.Min.Add(m.target.Min.Sub(m.dst.Min).Div(m.target.Dx()))
-			if got != s.active {
-				t.Fatalf("lens %v, want %v", got, s.active)
+			got := detail.src.Min.Add(detail.target.Min.Sub(detail.dst.Min).Div(detail.target.Dx()))
+			if got != pick.active {
+				test.Fatalf("lens %v, want %v", got, pick.active)
 			}
 		}
 	}
 }
 
-func TestSelectionEdges(t *testing.T) {
-	b := image.Rect(0, 0, 6000, 2520)
-	l := fit(b, image.Pt(1200, 504), image.Pt(1200, 504))
+func TestSelectionEdges(test *testing.T) {
+	bounds := image.Rect(0, 0, 6000, 2520)
+	placement := fit(bounds, image.Pt(1200, 504), image.Pt(1200, 504))
 
-	var s selection
+	var pick selection
 
-	p := image.Pt(1199, 503)
+	point := image.Pt(1199, 503)
 
-	s.move(l, p)
-	s.adjust(0xff51, b)
-	s.begin(l, p)
+	pick.move(placement, point)
+	pick.adjust(0xff51, bounds)
+	pick.begin(placement, point)
 
-	if s.anchor != image.Pt(5998, 2519) {
-		t.Fatal(s.anchor)
+	if pick.anchor != image.Pt(5998, 2519) {
+		test.Fatal(pick.anchor)
 	}
 
-	s.move(l, image.Point{})
-	s.adjust(0xff52, b)
-	s.adjust(0xff51, b)
-	s.adjust(0xff54, b)
-	s.finish(l, image.Point{})
+	pick.move(placement, image.Point{})
+	pick.adjust(0xff52, bounds)
+	pick.adjust(0xff51, bounds)
+	pick.adjust(0xff54, bounds)
+	pick.finish(placement, image.Point{})
 
-	if s.active != image.Pt(0, 1) || !s.reviewing {
-		t.Fatal(s)
+	if pick.active != image.Pt(0, 1) || !pick.reviewing {
+		test.Fatal(pick)
 	}
 
-	s.adjust(0xff09, b)
-	s.adjust(0xff54, b)
-	s.adjust(0xff53, b)
-	s.adjust(0xff53, b)
+	pick.adjust(0xff09, bounds)
+	pick.adjust(0xff54, bounds)
+	pick.adjust(0xff53, bounds)
+	pick.adjust(0xff53, bounds)
 
-	if s.active != image.Pt(5999, 2519) {
-		t.Fatal(s)
+	if pick.active != image.Pt(5999, 2519) {
+		test.Fatal(pick)
 	}
 
-	s.begin(l, p)
-	s.finish(l, p)
+	pick.begin(placement, point)
+	pick.finish(placement, point)
 
-	if s.reviewing || s.dragging {
-		t.Fatal("click accepted")
+	if pick.reviewing || pick.dragging {
+		test.Fatal("click accepted")
 	}
 }
 
-func TestLocalSelectionRepeat(t *testing.T) {
-	v := viewer{pressed: map[uint32]uint32{}}
+func TestLocalSelectionRepeat(test *testing.T) {
+	view := viewer{pressed: map[uint32]uint32{}}
 
 	keys := []uint32{0xff0d, 0xff8d, 0xff09, 0xff51, 0xff52, 0xff53, 0xff54, 0xff1b}
 
 	for _, key := range keys {
-		if !v.localRepeat(key) {
-			t.Fatal("unpaired repeat", key)
+		if !view.localRepeat(key) {
+			test.Fatal("unpaired repeat", key)
 		}
 
-		v.pressed[key] = key
+		view.pressed[key] = key
 
-		if v.localRepeat(key) {
-			t.Fatal("suppressed remote repeat", key)
+		if view.localRepeat(key) {
+			test.Fatal("suppressed remote repeat", key)
 		}
 	}
 }

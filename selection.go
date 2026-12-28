@@ -12,149 +12,149 @@ type selection struct {
 	visible, dragging, reviewing bool
 }
 
-func (s *selection) move(l layout, p image.Point) {
-	if s.reviewing || (s.visible && p == s.pointer) {
+func (pick *selection) move(placement layout, point image.Point) {
+	if pick.reviewing || (pick.visible && point == pick.pointer) {
 		return
 	}
 
-	s.pointer = p
-	s.active, s.visible = l.remote(p, s.dragging)
+	pick.pointer = point
+	pick.active, pick.visible = placement.remote(point, pick.dragging)
 }
 
-func (s *selection) begin(l layout, p image.Point) bool {
-	_, ok := l.remote(p, false)
+func (pick *selection) begin(placement layout, point image.Point) bool {
+	_, ok := placement.remote(point, false)
 	if !ok {
 		return false
 	}
 
-	if s.reviewing {
-		*s = selection{}
+	if pick.reviewing {
+		*pick = selection{}
 	}
 
-	s.move(l, p)
-	s.anchor = s.active
-	s.dragging = true
+	pick.move(placement, point)
+	pick.anchor = pick.active
+	pick.dragging = true
 
 	return true
 }
 
-func (s *selection) finish(l layout, p image.Point) {
-	if !s.dragging {
+func (pick *selection) finish(placement layout, point image.Point) {
+	if !pick.dragging {
 		return
 	}
 
-	s.move(l, p)
-	s.dragging = false
-	s.reviewing = s.valid()
+	pick.move(placement, point)
+	pick.dragging = false
+	pick.reviewing = pick.valid()
 }
 
-func (s selection) rect() image.Rectangle {
-	return inclusive(s.anchor, s.active)
+func (pick selection) rect() image.Rectangle {
+	return inclusive(pick.anchor, pick.active)
 }
 
-func (s selection) valid() bool {
-	r := s.rect()
-	return r.Dx() > 4 && r.Dy() > 4
+func (pick selection) valid() bool {
+	rect := pick.rect()
+	return rect.Dx() > 4 && rect.Dy() > 4
 }
 
-func (s *selection) adjust(key uint32, bounds image.Rectangle) bool {
-	if !s.visible {
+func (pick *selection) adjust(key uint32, bounds image.Rectangle) bool {
+	if !pick.visible {
 		return false
 	}
 
 	switch key {
 	case 0xff51:
-		s.active.X--
+		pick.active.X--
 	case 0xff52:
-		s.active.Y--
+		pick.active.Y--
 	case 0xff53:
-		s.active.X++
+		pick.active.X++
 	case 0xff54:
-		s.active.Y++
+		pick.active.Y++
 	case 0xff09:
-		if !s.reviewing {
+		if !pick.reviewing {
 			return false
 		}
 
-		previous := s.active
-		s.active = s.anchor
-		s.anchor = previous
+		previous := pick.active
+		pick.active = pick.anchor
+		pick.anchor = previous
 	default:
 		return false
 	}
 
-	s.active.X = max(bounds.Min.X, min(bounds.Max.X-1, s.active.X))
-	s.active.Y = max(bounds.Min.Y, min(bounds.Max.Y-1, s.active.Y))
+	pick.active.X = max(bounds.Min.X, min(bounds.Max.X-1, pick.active.X))
+	pick.active.Y = max(bounds.Min.Y, min(bounds.Max.Y-1, pick.active.Y))
 
 	return true
 }
 
-func (s selection) title() string {
-	if s.reviewing {
+func (pick selection) title() string {
+	if pick.reviewing {
 		hint := "Enter apply"
 
-		if !s.valid() {
+		if !pick.valid() {
 			hint = "Minimum 5x5"
 		}
 
-		return fmt.Sprintf("pane   |   %s   |   (%d,%d)   Arrows 1px   Tab corner   %s   Esc cancel", describe(s.rect()), s.active.X, s.active.Y, hint)
+		return fmt.Sprintf("pane   |   %s   |   (%d,%d)   Arrows 1px   Tab corner   %s   Esc cancel", describe(pick.rect()), pick.active.X, pick.active.Y, hint)
 	}
 
 	return "pane   |   Drag to select   |   Arrows adjust   Esc cancel"
 }
 
-func (v *viewer) selectionKey(key uint32, repeat bool) error {
+func (view *viewer) selectionKey(key uint32, repeat bool) error {
 	if repeat && (key < 0xff51 || key > 0xff54) {
 		return nil
 	}
 
 	if key == 0xff0d || key == 0xff8d {
-		if v.pick.reviewing && v.pick.valid() {
-			return v.acceptCrop(v.pick.rect())
+		if view.pick.reviewing && view.pick.valid() {
+			return view.acceptCrop(view.pick.rect())
 		}
 
 		return nil
 	}
 
-	if v.pick.adjust(key, v.c.bounds) && v.pick.reviewing {
-		v.title(v.pick.title())
+	if view.pick.adjust(key, view.server.bounds) && view.pick.reviewing {
+		view.title(view.pick.title())
 	}
 
 	return nil
 }
 
-func (v *viewer) finishSelection(l layout, p image.Point) {
-	v.pick.finish(l, p)
+func (view *viewer) finishSelection(placement layout, point image.Point) {
+	view.pick.finish(placement, point)
 
-	if v.pick.reviewing {
-		v.title(v.pick.title())
+	if view.pick.reviewing {
+		view.title(view.pick.title())
 	}
 }
 
-func (l layout) project(p image.Point) image.Point {
-	offset := p.Sub(l.src.Min)
-	return l.dst.Min.Add(image.Pt(outputPixel(offset.X, l.src.Dx(), l.dst.Dx()), outputPixel(offset.Y, l.src.Dy(), l.dst.Dy())))
+func (placement layout) project(point image.Point) image.Point {
+	offset := point.Sub(placement.src.Min)
+	return placement.dst.Min.Add(image.Pt(outputPixel(offset.X, placement.src.Dx(), placement.dst.Dx()), outputPixel(offset.Y, placement.src.Dy(), placement.dst.Dy())))
 }
 
-func (s selection) overlay(l layout) (image.Rectangle, lens) {
-	if !s.visible || l.dst.Empty() {
+func (pick selection) overlay(placement layout) (image.Rectangle, lens) {
+	if !pick.visible || placement.dst.Empty() {
 		return image.Rectangle{}, lens{}
 	}
 
 	var box image.Rectangle
 
-	if s.dragging || s.reviewing {
-		box = inclusive(l.project(s.anchor), l.project(s.active))
+	if pick.dragging || pick.reviewing {
+		box = inclusive(placement.project(pick.anchor), placement.project(pick.active))
 	}
 
-	return box, magnify(l, s.active)
+	return box, magnify(placement, pick.active)
 }
 
 // A selection key can keep repeating after selection ends.
-func (v *viewer) localRepeat(key uint32) bool {
+func (view *viewer) localRepeat(key uint32) bool {
 	switch key {
 	case 0xff09, 0xff0d, 0xff8d, 0xff51, 0xff52, 0xff53, 0xff54, 0xff1b:
-		_, sent := v.pressed[key]
+		_, sent := view.pressed[key]
 		return !sent
 	}
 

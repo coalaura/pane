@@ -18,13 +18,13 @@ type modifiers struct {
 }
 
 // A previous connection may have left Shift pressed on the server.
-func (v *viewer) resetShift() error {
+func (view *viewer) resetShift() error {
 	shifts := [...]uint32{shiftLeft, shiftRight}
 
-	for _, k := range shifts {
-		delete(v.pressed, k)
+	for _, keysym := range shifts {
+		delete(view.pressed, keysym)
 
-		err := v.c.key(k, false)
+		err := view.server.key(keysym, false)
 		if err != nil {
 			return err
 		}
@@ -33,39 +33,39 @@ func (v *viewer) resetShift() error {
 	return nil
 }
 
-func (v *viewer) syncShift(k uint32, down bool) error {
-	_, held := v.pressed[k]
+func (view *viewer) syncShift(keysym uint32, down bool) error {
+	_, held := view.pressed[keysym]
 	if held == down {
 		return nil
 	}
 
 	if down {
-		v.pressed[k] = k
+		view.pressed[keysym] = keysym
 	} else {
-		delete(v.pressed, k)
+		delete(view.pressed, keysym)
 	}
 
-	return v.c.key(k, down)
+	return view.server.key(keysym, down)
 }
 
-func (v *viewer) keyboard(base uint32, down bool, mods modifiers) error {
+func (view *viewer) keyboard(base uint32, down bool, mods modifiers) error {
 	if base == shiftLeft || base == shiftRight {
 		if !down {
-			delete(v.pressed, base)
+			delete(view.pressed, base)
 
-			return v.c.key(base, false)
+			return view.server.key(base, false)
 		}
 
-		return v.syncShift(base, true)
+		return view.syncShift(base, true)
 	}
 
 	// SDL's global state may already reflect later events.
-	err := v.syncShift(shiftLeft, mods.left)
+	err := view.syncShift(shiftLeft, mods.left)
 	if err != nil {
 		return err
 	}
 
-	err = v.syncShift(shiftRight, mods.right)
+	err = view.syncShift(shiftRight, mods.right)
 	if err != nil {
 		return err
 	}
@@ -75,29 +75,29 @@ func (v *viewer) keyboard(base uint32, down bool, mods modifiers) error {
 		return nil
 	}
 
-	sent, held := v.pressed[base]
+	sent, held := view.pressed[base]
 
 	if !down {
 		if !held {
 			return nil
 		}
 
-		delete(v.pressed, base)
+		delete(view.pressed, base)
 
-		return v.c.key(sent, false)
+		return view.server.key(sent, false)
 	}
 
-	k := letterCase(base, mods)
-	if held && sent != k {
-		err := v.c.key(sent, false)
+	keysym := letterCase(base, mods)
+	if held && sent != keysym {
+		err := view.server.key(sent, false)
 		if err != nil {
 			return err
 		}
 	}
 
-	v.pressed[base] = k
+	view.pressed[base] = keysym
 
-	return v.c.key(k, true)
+	return view.server.key(keysym, true)
 }
 
 func letterCase(base uint32, mods modifiers) uint32 {
@@ -105,15 +105,15 @@ func letterCase(base uint32, mods modifiers) uint32 {
 		return base
 	}
 
-	r := unicode.ToLower(rune(base))
+	character := unicode.ToLower(rune(base))
 
 	if (mods.left || mods.right) != mods.caps {
-		r = unicode.ToUpper(r)
+		character = unicode.ToUpper(character)
 	}
 
-	if r > 255 {
-		return 0x01000000 | uint32(r)
+	if character > 255 {
+		return 0x01000000 | uint32(character)
 	}
 
-	return uint32(r)
+	return uint32(character)
 }

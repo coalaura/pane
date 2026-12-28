@@ -29,47 +29,47 @@ var (
 	keyboardLayout  = user.NewProc("GetKeyboardLayout")
 )
 
-func (v *viewer) poll() (bool, error) {
+func (view *viewer) poll() (bool, error) {
 	for range 128 {
-		var m message
+		var msg message
 
-		ok, _, _ := peekMessage.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, 1)
+		ok, _, _ := peekMessage.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0, 1)
 
 		// PeekMessage can also dispatch focus and capture changes synchronously.
-		if v.quit || m.id == 0x12 {
+		if view.quit || msg.id == 0x12 {
 			return false, errQuit
 		}
 
-		if v.lost {
-			v.lost = false
-			v.pick.dragging = false
+		if view.lost {
+			view.lost = false
+			view.pick.dragging = false
 
-			clear(v.keys)
+			clear(view.keys)
 
-			err := v.release()
+			err := view.release()
 			if err != nil {
 				return false, err
 			}
 		}
 
-		if v.regained {
-			v.regained = false
-			if !v.selecting {
-				err := v.resetShift()
+		if view.regained {
+			view.regained = false
+			if !view.selecting {
+				err := view.resetShift()
 				if err != nil {
 					return false, err
 				}
 			}
 		}
 
-		if v.captureLost {
-			v.captureLost = false
-			v.pick.dragging = false
+		if view.captureLost {
+			view.captureLost = false
+			view.pick.dragging = false
 
-			if v.mask != 0 {
-				v.mask = 0
+			if view.mask != 0 {
+				view.mask = 0
 
-				err := v.c.pointer(v.last, 0)
+				err := view.server.pointer(view.last, 0)
 				if err != nil {
 					return false, err
 				}
@@ -80,79 +80,79 @@ func (v *viewer) poll() (bool, error) {
 			break
 		}
 
-		switch m.id {
+		switch msg.id {
 		case wmKeyDown, wmKeyUp, wmSysKeyDown, wmSysKeyUp:
-			err := v.keyMessage(m)
+			err := view.keyMessage(msg)
 			if err != nil {
 				return false, err
 			}
 		case wmMoveMouse, wmLeftDown, wmLeftUp, wmRightDown, wmRightUp, wmMiddleDown, wmMiddleUp, wmWheel:
-			err := v.mouseMessage(m)
+			err := view.mouseMessage(msg)
 			if err != nil {
 				return false, err
 			}
 		default:
-			dispatchMessage.Call(uintptr(unsafe.Pointer(&m)))
+			dispatchMessage.Call(uintptr(unsafe.Pointer(&msg)))
 		}
 	}
 
-	redraw := v.redraw
-	v.redraw = false
+	redraw := view.redraw
+	view.redraw = false
 
 	return redraw, nil
 }
 
-func (v *viewer) mouseMessage(m message) error {
-	p := image.Pt(int(int16(m.l)), int(int16(m.l>>16)))
+func (view *viewer) mouseMessage(msg message) error {
+	point := image.Pt(int(int16(msg.lParam)), int(int16(msg.lParam>>16)))
 
-	l := v.layout(v.source())
-	if l.dst.Empty() {
+	placement := view.layout(view.source())
+	if placement.dst.Empty() {
 		return nil
 	}
 
-	if m.id == wmWheel {
-		if v.selecting {
+	if msg.id == wmWheel {
+		if view.selecting {
 			return nil
 		}
 
-		point := winPoint{int32(p.X), int32(p.Y)}
-		screenToClient.Call(v.hwnd, uintptr(unsafe.Pointer(&point)))
+		point := winPoint{int32(point.X), int32(point.Y)}
+		screenToClient.Call(view.hwnd, uintptr(unsafe.Pointer(&point)))
 
-		v.wheelDelta += int(int16(m.w >> 16))
-		steps := v.wheelDelta / 120
-		v.wheelDelta %= 120
+		view.wheelDelta += int(int16(msg.wParam >> 16))
+		steps := view.wheelDelta / 120
+		view.wheelDelta %= 120
 
-		return v.wheel(l, image.Pt(int(point.X), int(point.Y)), -steps)
+		return view.wheel(placement, image.Pt(int(point.left), int(point.top)), -steps)
 	}
 
-	if v.selecting {
-		switch m.id {
+	if view.selecting {
+		switch msg.id {
 		case wmLeftDown:
-			if v.pick.begin(l, p) {
-				v.title(v.pick.title())
-				user.NewProc("SetCapture").Call(v.hwnd)
+			if view.pick.begin(placement, point) {
+				view.title(view.pick.title())
+				user.NewProc("SetCapture").Call(view.hwnd)
 			}
 		case wmMoveMouse:
-			if v.pick.reviewing {
+			if view.pick.reviewing {
 				return nil
 			}
 
-			v.pick.move(l, p)
+			view.pick.move(placement, point)
 		case wmLeftUp:
-			if v.pick.dragging {
-				v.finishSelection(l, p)
+			if view.pick.dragging {
+				view.finishSelection(placement, point)
 				user.NewProc("ReleaseCapture").Call()
 			}
 		}
 
-		v.redraw = true
+		view.redraw = true
 
 		return nil
 	}
 
 	button := 0
 
-	switch m.id {
+	switch msg.id {
 	case wmLeftDown, wmLeftUp:
 		button = 1
 	case wmMiddleDown, wmMiddleUp:
@@ -161,82 +161,82 @@ func (v *viewer) mouseMessage(m message) error {
 		button = 3
 	}
 
-	down := m.id == wmLeftDown || m.id == wmMiddleDown || m.id == wmRightDown
-	prev := v.mask
+	down := msg.id == wmLeftDown || msg.id == wmMiddleDown || msg.id == wmRightDown
+	prev := view.mask
 
-	err := v.mouse(l, p, button, down)
+	err := view.mouse(placement, point, button, down)
 	if err != nil {
 		return err
 	}
 
-	if prev == 0 && v.mask != 0 {
-		user.NewProc("SetCapture").Call(v.hwnd)
+	if prev == 0 && view.mask != 0 {
+		user.NewProc("SetCapture").Call(view.hwnd)
 	}
 
-	if prev != 0 && v.mask == 0 {
+	if prev != 0 && view.mask == 0 {
 		user.NewProc("ReleaseCapture").Call()
 	}
 
 	return nil
 }
 
-func (v *viewer) keyMessage(m message) error {
-	down := m.id == wmKeyDown || m.id == wmSysKeyDown
-	initial := down && m.l&(1<<30) == 0
+func (view *viewer) keyMessage(msg message) error {
+	down := msg.id == wmKeyDown || msg.id == wmSysKeyDown
+	initial := down && msg.lParam&(1<<30) == 0
 
-	switch m.w {
+	switch msg.wParam {
 	case 0x73: // Alt+F4
-		if m.l&(1<<29) != 0 && down {
+		if msg.lParam&(1<<29) != 0 && down {
 			return errQuit
 		}
 	case 0x77:
 		if initial {
-			v.redraw = true
-			clear(v.keys)
+			view.redraw = true
+			clear(view.keys)
 			user.NewProc("ReleaseCapture").Call()
 
-			return v.selectMode(!v.selecting)
+			return view.selectMode(!view.selecting)
 		}
 
 		return nil
 	case 0x78: // F9
 		if initial {
-			v.snap()
-			v.redraw = true
+			view.snap()
+			view.redraw = true
 		}
 
 		return nil
 	case 0x7a:
 		if initial {
-			v.toggleFullscreen()
-			v.redraw = true
+			view.toggleFullscreen()
+			view.redraw = true
 		}
 
 		return nil
 	case 0x1b:
-		if initial && v.selecting {
-			v.redraw = true
+		if initial && view.selecting {
+			view.redraw = true
 			user.NewProc("ReleaseCapture").Call()
 
-			return v.selectMode(false)
+			return view.selectMode(false)
 		}
 	}
 
-	if down && !initial && !v.selecting && v.localRepeat(virtualKey(m.w, (m.l>>16)&255, m.l&(1<<24) != 0)) {
+	if down && !initial && !view.selecting && view.localRepeat(virtualKey(msg.wParam, (msg.lParam>>16)&255, msg.lParam&(1<<24) != 0)) {
 		return nil
 	}
 
-	if v.selecting {
+	if view.selecting {
 		if down {
-			v.redraw = true
+			view.redraw = true
 
-			return v.selectionKey(virtualKey(m.w, (m.l>>16)&255, m.l&(1<<24) != 0), !initial)
+			return view.selectionKey(virtualKey(msg.wParam, (msg.lParam>>16)&255, msg.lParam&(1<<24) != 0), !initial)
 		}
 
 		return nil
 	}
 
-	if syntheticCtrl(m) {
+	if syntheticCtrl(msg) {
 		return nil
 	}
 
@@ -247,32 +247,32 @@ func (v *viewer) keyMessage(m message) error {
 		return err
 	}
 
-	held := func(k byte) bool {
-		return state[k]&128 != 0
+	held := func(code byte) bool {
+		return state[code]&128 != 0
 	}
 
 	mods := modifiers{left: held(0xa0), right: held(0xa1), caps: state[0x14]&1 != 0}
-	scan := (m.l >> 16) & 255
-	extended := m.l&(1<<24) != 0
-	id := m.w | (m.l & 0x1ff0000)
+	scan := (msg.lParam >> 16) & 255
+	extended := msg.lParam&(1<<24) != 0
+	id := msg.wParam | (msg.lParam & 0x1ff0000)
 
-	if m.w == 0x12 && extended {
+	if msg.wParam == 0x12 && extended {
 		return nil
 	}
 
 	if !down {
-		k := v.keys[id]
-		delete(v.keys, id)
+		keysym := view.keys[id]
+		delete(view.keys, id)
 
-		if k == 0 {
+		if keysym == 0 {
 			return nil
 		}
 
-		return v.keyboard(k, false, mods)
+		return view.keyboard(keysym, false, mods)
 	}
 
-	k := virtualKey(m.w, scan, extended)
-	if k == 0 {
+	keysym := virtualKey(msg.wParam, scan, extended)
+	if keysym == 0 {
 		// AltGr needs the full keyboard state; Ctrl shortcuts need the base letter.
 		altGr := held(0xa5)
 		if !altGr {
@@ -287,43 +287,43 @@ func (v *viewer) keyMessage(m message) error {
 
 		lang, _, _ := keyboardLayout.Call(0)
 
-		n, _, _ := translateKey.Call(m.w, scan, uintptr(unsafe.Pointer(&state[0])), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), 0, lang)
-		if int32(n) <= 0 || n > uintptr(len(buf)) {
+		count, _, _ := translateKey.Call(msg.wParam, scan, uintptr(unsafe.Pointer(&state[0])), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), 0, lang)
+		if int32(count) <= 0 || count > uintptr(len(buf)) {
 			return nil
 		}
 
-		text := utf16.Decode(buf[:n])
+		text := utf16.Decode(buf[:count])
 		if altGr || len(text) != 1 || text[0] > 255 {
-			return v.sendText(string(text))
+			return view.sendText(string(text))
 		}
 
-		k = uint32(text[0])
-		if k < 32 {
+		keysym = uint32(text[0])
+		if keysym < 32 {
 			return nil
 		}
 	}
 
-	old := v.keys[id]
-	if old != 0 && old != k {
-		err := v.keyboard(old, false, mods)
+	old := view.keys[id]
+	if old != 0 && old != keysym {
+		err := view.keyboard(old, false, mods)
 		if err != nil {
 			return err
 		}
 	}
 
-	v.keys[id] = k
+	view.keys[id] = keysym
 
-	return v.keyboard(k, true, mods)
+	return view.keyboard(keysym, true, mods)
 }
 
 // Windows emits an extra left Ctrl before the extended right Alt on AltGr.
-func syntheticCtrl(m message) bool {
-	if m.w != 0x11 || m.l&(1<<24) != 0 {
+func syntheticCtrl(msg message) bool {
+	if msg.wParam != 0x11 || msg.lParam&(1<<24) != 0 {
 		return false
 	}
 
 	var next message
 
 	ok, _, _ := peekMessage.Call(uintptr(unsafe.Pointer(&next)), 0, wmKeyDown, wmSysKeyUp, 0)
-	return ok != 0 && next.timestamp == m.timestamp && next.w == 0x12 && next.l&(1<<24) != 0 && next.l>>31&1 == m.l>>31&1
+	return ok != 0 && next.timestamp == msg.timestamp && next.wParam == 0x12 && next.lParam&(1<<24) != 0 && next.lParam>>31&1 == msg.lParam>>31&1
 }

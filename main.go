@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"os"
 	"runtime"
@@ -24,27 +25,29 @@ type options struct {
 }
 
 type sessionUI struct {
-	secret      func(string) ([]byte, error)
-	connected   func()
-	cropChanged func(string)
+	secret        func(string) ([]byte, error)
+	connected     func(image.Point)
+	layoutChanged func(*desktopLayout)
+	probe         func(*desktopLayout)
+	cropChanged   func(string)
 }
 
-func (ui sessionUI) run(o options) error {
-	conn, err := ui.dialViewer(o.addr, o.sshHost, o.sshConfig, o.backend, o.hybrid)
+func (ui sessionUI) run(opts options) error {
+	conn, err := ui.dialViewer(opts.addr, opts.sshHost, opts.sshConfig, opts.backend, opts.hybrid)
 	if err != nil {
 		return err
 	}
 
 	defer conn.Close()
 
-	c := &client{Conn: conn, debugCursor: o.debugCursor, serverCursor: o.cursorMode == "server"}
+	server := &client{Conn: conn, wantLayout: ui.layoutChanged != nil || ui.probe != nil, debugCursor: opts.debugCursor, serverCursor: opts.cursorMode == "server"}
 
 	err = conn.SetDeadline(time.Now().Add(90 * time.Second))
 	if err != nil {
 		return err
 	}
 
-	err = c.handshake(func() ([]byte, error) {
+	err = server.handshake(func() ([]byte, error) {
 		return ui.secret("VNC password: ")
 	})
 
@@ -52,38 +55,47 @@ func (ui sessionUI) run(o options) error {
 		return fmt.Errorf("handshake: %w", err)
 	}
 
+	if ui.probe != nil {
+		desktop, err := server.detect()
+		if err == nil {
+			ui.probe(desktop)
+		}
+
+		return err
+	}
+
 	err = conn.SetDeadline(time.Time{})
 	if err != nil {
 		return err
 	}
 
-	fmt.Printf("Desktop %dx%d\n", c.bounds.Dx(), c.bounds.Dy())
+	fmt.Printf("Desktop %dx%d\n", server.bounds.Dx(), server.bounds.Dy())
 
-	r, err := parseCrop(o.crop, c.bounds)
+	region, err := parseCrop(opts.crop, server.bounds)
 	if err != nil {
 		return err
 	}
 
-	if o.debugCursor {
-		fmt.Printf("cursor: mode=%s crop=%s full-updates=%t\n", o.cursorMode, describe(r), o.fullUpdates)
+	if opts.debugCursor {
+		fmt.Printf("cursor: mode=%s crop=%s full-updates=%t\n", opts.cursorMode, describe(region), opts.fullUpdates)
 	}
 
-	v := viewer{
-		c:            c,
+	view := viewer{
+		server:       server,
 		ui:           ui,
-		localCursor:  o.cursorMode == "local",
-		fullUpdates:  o.fullUpdates,
-		crop:         r,
-		selecting:    o.selectCrop,
-		invertScroll: o.invert,
+		localCursor:  opts.cursorMode == "local",
+		fullUpdates:  opts.fullUpdates,
+		crop:         region,
+		selecting:    opts.selectCrop,
+		invertScroll: opts.invert,
 	}
 
-	return v.run()
+	return view.run()
 }
 
-func passwordLine(r io.Reader) ([]byte, error) {
-	b, _, err := bufio.NewReader(r).ReadLine()
-	return b, err
+func passwordLine(reader io.Reader) ([]byte, error) {
+	line, _, err := bufio.NewReader(reader).ReadLine()
+	return line, err
 }
 
 func promptPassword(prompt string, signals <-chan os.Signal) ([]byte, error) {
@@ -105,7 +117,7 @@ func promptPassword(prompt string, signals <-chan os.Signal) ([]byte, error) {
 }
 
 func newCommand(start func(options) error) *cli.Command {
-	var o options
+	var opts options
 
 	return &cli.Command{
 		Name:        "pane",
@@ -116,86 +128,86 @@ func newCommand(start func(options) error) *cli.Command {
 			&cli.StringFlag{
 				Name:        "ssh",
 				Usage:       "SSH host alias or user@host (VNC address is relative to that host)",
-				Destination: &o.sshHost,
+				Destination: &opts.sshHost,
 			},
 			&cli.StringFlag{
 				Name:        "ssh-backend",
 				Value:       "embedded",
 				Usage:       "embedded or system (OpenSSH)",
-				Destination: &o.backend,
+				Destination: &opts.backend,
 			},
 			&cli.BoolFlag{
 				Name:        "require-hybrid",
 				Usage:       "require ML-KEM-768/X25519 SSH key exchange (embedded only)",
-				Destination: &o.hybrid,
+				Destination: &opts.hybrid,
 			},
-			&cli.StringFlag{Name: "ssh-config", Usage: "optional OpenSSH config file (-F)", Destination: &o.sshConfig},
+			&cli.StringFlag{Name: "ssh-config", Usage: "optional OpenSSH config file (-F)", Destination: &opts.sshConfig},
 			&cli.BoolFlag{
 				Name:        "full-updates",
 				Usage:       "request the entire desktop while retaining the display crop (uses more bandwidth)",
-				Destination: &o.fullUpdates,
+				Destination: &opts.fullUpdates,
 			},
 			&cli.BoolFlag{
 				Name:        "debug-cursor",
 				Usage:       "log cursor shapes and local cursor visibility",
-				Destination: &o.debugCursor,
+				Destination: &opts.debugCursor,
 			},
 			&cli.StringFlag{
 				Name:        "cursor",
 				Value:       "software",
 				Usage:       "software (remote shape with local fallback), local (system pointer), or server (desktop pixels)",
-				Destination: &o.cursorMode,
+				Destination: &opts.cursorMode,
 			},
 			&cli.BoolFlag{
 				Name:        "invert-scroll",
 				Usage:       "reverse wheel direction (restore original viewer behavior)",
-				Destination: &o.invert,
+				Destination: &opts.invert,
 			},
-			&cli.StringFlag{Name: "crop", Usage: "WIDTHxHEIGHT+X+Y in combined desktop pixels", Destination: &o.crop},
+			&cli.StringFlag{Name: "crop", Usage: "WIDTHxHEIGHT+X+Y in combined desktop pixels", Destination: &opts.crop},
 			&cli.BoolFlag{
 				Name:        "select",
 				Usage:       "start in crop selection mode (drag, then Enter)",
-				Destination: &o.selectCrop,
+				Destination: &opts.selectCrop,
 			},
 			&cli.StringFlag{
 				Name:        "scale",
 				Value:       "contain",
 				Usage:       "aspect-preserving scale mode (contain)",
-				Destination: &o.scale,
+				Destination: &opts.scale,
 			},
 		},
 		Action: func(_ context.Context, cmd *cli.Command) error {
-			o.addr = "127.0.0.1:5900"
+			opts.addr = "127.0.0.1:5900"
 
 			switch cmd.Args().Len() {
 			case 0:
 			case 1:
-				o.addr = cmd.Args().First()
+				opts.addr = cmd.Args().First()
 			default:
 				return errors.New("expected at most one host:port")
 			}
 
-			if o.scale != "contain" {
+			if opts.scale != "contain" {
 				return errors.New("only --scale contain is supported")
 			}
 
-			switch o.cursorMode {
+			switch opts.cursorMode {
 			case "server", "software", "local":
 			default:
 				return errors.New("--cursor must be software, local or server")
 			}
 
-			if o.sshConfig != "" && !cmd.IsSet("ssh-backend") {
-				o.backend = "system"
+			if opts.sshConfig != "" && !cmd.IsSet("ssh-backend") {
+				opts.backend = "system"
 			}
 
-			return start(o)
+			return start(opts)
 		},
 	}
 }
 
-func run(o options) error {
-	return (sessionUI{secret: readSecret}).run(o)
+func run(opts options) error {
+	return (sessionUI{secret: readSecret}).run(opts)
 }
 
 func main() {

@@ -19,47 +19,47 @@ var germanFallback = map[uint32]string{
 	'q': "@", 'e': "€", '7': "{", '8': "[", '9': "]", '0': "}", '<': "|", '+': "~", 'm': "µ",
 }
 
-func (v *viewer) handleKey(e keyEvent) error {
-	base := e.base
-	down := e.down
-	a := &v.altGr
+func (view *viewer) handleKey(event keyEvent) error {
+	base := event.base
+	down := event.down
+	altGr := &view.altGr
 
 	// SDL may omit the AltGr text event normally delivered before the next key.
-	if a.waiting && (down || base == a.base || e.selector) {
-		err := v.finishAltGr()
+	if altGr.waiting && (down || base == altGr.base || event.selector) {
+		err := view.finishAltGr()
 		if err != nil {
 			return err
 		}
 	}
 
-	if e.selector {
-		a.held = down
+	if event.selector {
+		altGr.held = down
 
 		return nil
 	}
 
-	if down && e.printable && (a.held || e.active) {
-		a.base = base
-		a.waiting = true
+	if down && event.printable && (altGr.held || event.active) {
+		altGr.base = base
+		altGr.waiting = true
 
 		return nil
 	}
 
-	return v.keyboard(base, down, e.mods)
+	return view.keyboard(base, down, event.mods)
 }
 
-func (v *viewer) finishAltGr() error {
-	base := v.altGr.base
+func (view *viewer) finishAltGr() error {
+	base := view.altGr.base
 
-	v.altGr.waiting = false
-	if v.altGr.german {
+	view.altGr.waiting = false
+	if view.altGr.german {
 		if ch, ok := germanFallback[base]; ok {
-			return v.sendText(ch)
+			return view.sendText(ch)
 		}
 	}
 
 	if base == 'ß' {
-		return v.sendText("\\")
+		return view.sendText("\\")
 	}
 
 	if base == 0 {
@@ -69,7 +69,7 @@ func (v *viewer) finishAltGr() error {
 	events := [...]stroke{{0xffea, true}, {base, true}, {base, false}, {0xffea, false}}
 
 	for _, event := range events {
-		err := v.c.key(event.key, event.down)
+		err := view.server.key(event.key, event.down)
 		if err != nil {
 			return err
 		}
@@ -78,55 +78,55 @@ func (v *viewer) finishAltGr() error {
 	return nil
 }
 
-func (v *viewer) committedText(text string) error {
-	if !v.altGr.waiting || text == "" {
+func (view *viewer) committedText(text string) error {
+	if !view.altGr.waiting || text == "" {
 		return nil
 	}
 
-	v.altGr.waiting = false
+	view.altGr.waiting = false
 
-	return v.sendText(text)
+	return view.sendText(text)
 }
 
 // Held modifiers could turn text into a remote shortcut (RFC 6143, 7.5.4).
-func (v *viewer) sendText(text string) error {
+func (view *viewer) sendText(text string) error {
 	modifierKeys := [...]uint32{shiftLeft, shiftRight, 0xffe3, 0xffe4, 0xffe9, 0xffea}
 	held := make([]uint32, 0, len(modifierKeys))
 
-	for _, k := range modifierKeys {
-		if _, ok := v.pressed[k]; ok {
-			err := v.c.key(k, false)
+	for _, keysym := range modifierKeys {
+		if _, ok := view.pressed[keysym]; ok {
+			err := view.server.key(keysym, false)
 			if err != nil {
 				return err
 			}
 
-			held = append(held, k)
+			held = append(held, keysym)
 		}
 	}
 
-	for _, r := range text {
-		if unicode.IsControl(r) {
+	for _, character := range text {
+		if unicode.IsControl(character) {
 			continue
 		}
 
-		k := uint32(r)
-		if k > 255 && k != 0x20ac {
-			k |= 0x01000000
+		keysym := uint32(character)
+		if keysym > 255 && keysym != 0x20ac {
+			keysym |= 0x01000000
 		}
 
-		err := v.c.key(k, true)
+		err := view.server.key(keysym, true)
 		if err != nil {
 			return err
 		}
 
-		err = v.c.key(k, false)
+		err = view.server.key(keysym, false)
 		if err != nil {
 			return err
 		}
 	}
 
-	for _, k := range held {
-		err := v.c.key(k, true)
+	for _, keysym := range held {
+		err := view.server.key(keysym, true)
 		if err != nil {
 			return err
 		}

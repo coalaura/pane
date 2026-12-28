@@ -17,7 +17,7 @@ type viewer struct {
 	altGr                    altGrState
 	localCursor, fullUpdates bool
 	display
-	c            *client
+	server       *client
 	crop         image.Rectangle
 	selecting    bool
 	pick         selection
@@ -36,76 +36,76 @@ type sizeLimit bool
 
 var errQuit = errors.New("viewer closed")
 
-func (v *viewer) source() image.Rectangle {
-	if v.selecting {
-		return v.c.bounds
+func (view *viewer) source() image.Rectangle {
+	if view.selecting {
+		return view.server.bounds
 	}
 
-	return v.crop
+	return view.crop
 }
 
 // Some servers filter cursor updates by the requested region.
-func (v *viewer) requestedRegion() image.Rectangle {
-	if v.fullUpdates {
-		return v.c.bounds
+func (view *viewer) requestedRegion() image.Rectangle {
+	if view.fullUpdates {
+		return view.server.bounds
 	}
 
-	return v.source()
+	return view.source()
 }
 
-func (v *viewer) acceptCrop(crop image.Rectangle) error {
-	v.crop = crop
-	if v.ui.cropChanged != nil {
-		v.ui.cropChanged(describe(crop))
+func (view *viewer) acceptCrop(crop image.Rectangle) error {
+	view.crop = crop
+	if view.ui.cropChanged != nil {
+		view.ui.cropChanged(describe(crop))
 	}
 
 	fmt.Printf("Selected --crop %s\n", describe(crop))
 
-	v.fitWindow(crop, defaultSize)
+	view.fitWindow(crop, defaultSize)
 
-	return v.selectMode(false)
+	return view.selectMode(false)
 }
 
-func (v *viewer) selectMode(on bool) error {
-	err := v.release()
+func (view *viewer) selectMode(on bool) error {
+	err := view.release()
 	if err != nil {
 		return err
 	}
 
-	v.selecting = on
-	v.pick = selection{}
+	view.selecting = on
+	view.pick = selection{}
 
 	if on {
-		v.pick.move(v.layout(v.source()), v.mousePosition())
-		v.title(v.pick.title())
+		view.pick.move(view.layout(view.source()), view.mousePosition())
+		view.title(view.pick.title())
 	} else {
-		err := v.resetShift()
+		err := view.resetShift()
 		if err != nil {
 			return err
 		}
 
-		v.title("pane   |   " + describe(v.crop) + "   |   F8 select   F9 fit   F11 fullscreen")
+		view.title("pane   |   " + describe(view.crop) + "   |   F8 select   F9 fit   F11 fullscreen")
 	}
 
 	// A pending incremental request may wait indefinitely on a quiet desktop.
-	return v.c.request(v.requestedRegion(), false)
+	return view.server.request(view.requestedRegion(), false)
 }
 
-func (v *viewer) release() error {
-	v.altGr = altGrState{}
-	if v.mask != 0 {
-		v.mask = 0
+func (view *viewer) release() error {
+	view.altGr = altGrState{}
+	if view.mask != 0 {
+		view.mask = 0
 
-		err := v.c.pointer(v.last, 0)
+		err := view.server.pointer(view.last, 0)
 		if err != nil {
 			return err
 		}
 	}
 
-	for base, k := range v.pressed {
-		delete(v.pressed, base)
+	for base, keysym := range view.pressed {
+		delete(view.pressed, base)
 
-		err := v.c.key(k, false)
+		err := view.server.key(keysym, false)
 		if err != nil {
 			return err
 		}
@@ -114,12 +114,12 @@ func (v *viewer) release() error {
 	return nil
 }
 
-func (v *viewer) mouse(l layout, p image.Point, button int, down bool) error {
+func (view *viewer) mouse(placement layout, position image.Point, button int, down bool) error {
 	if button > 3 || button < 0 {
 		return nil
 	}
 
-	point, ok := l.remote(p, v.mask != 0 && (!down || button == 0))
+	point, ok := placement.remote(position, view.mask != 0 && (!down || button == 0))
 	if !ok {
 		return nil
 	}
@@ -128,30 +128,30 @@ func (v *viewer) mouse(l layout, p image.Point, button int, down bool) error {
 		bit := byte(1 << (button - 1))
 
 		if down {
-			v.mask |= bit
+			view.mask |= bit
 		} else {
-			if v.mask&bit == 0 {
+			if view.mask&bit == 0 {
 				return nil
 			}
 
-			v.mask &^= bit
+			view.mask &^= bit
 		}
 	}
 
-	v.last = point
+	view.last = point
 
-	return v.c.pointer(point, v.mask)
+	return view.server.pointer(point, view.mask)
 }
 
-func (v *viewer) wheel(l layout, p image.Point, steps int) error {
-	point, ok := l.remote(p, false)
+func (view *viewer) wheel(placement layout, position image.Point, steps int) error {
+	point, ok := placement.remote(position, false)
 	if !ok {
 		return nil
 	}
 
 	steps = min(32, max(-32, steps))
 
-	if !v.invertScroll {
+	if !view.invertScroll {
 		steps = -steps
 	}
 
@@ -163,12 +163,12 @@ func (v *viewer) wheel(l layout, p image.Point, steps int) error {
 	}
 
 	for range steps {
-		err := v.c.pointer(point, v.mask|bit)
+		err := view.server.pointer(point, view.mask|bit)
 		if err != nil {
 			return err
 		}
 
-		err = v.c.pointer(point, v.mask)
+		err = view.server.pointer(point, view.mask)
 		if err != nil {
 			return err
 		}
@@ -178,9 +178,9 @@ func (v *viewer) wheel(l layout, p image.Point, steps int) error {
 }
 
 // The UI owns the framebuffer from delivery until it acknowledges the frame.
-func (c *client) decode(frames chan<- frame, ack, stop <-chan struct{}) {
+func (server *client) decode(frames chan<- frame, ack, stop <-chan struct{}) {
 	for {
-		dirty, err := c.update()
+		dirty, err := server.update()
 
 		select {
 		case frames <- frame{dirty, err}:
@@ -196,29 +196,29 @@ func (c *client) decode(frames chan<- frame, ack, stop <-chan struct{}) {
 	}
 }
 
-func (v *viewer) run() error {
-	defer v.close()
+func (view *viewer) run() error {
+	defer view.close()
 
-	err := v.open(v.c.bounds, v.source())
+	err := view.open(view.server.bounds, view.source())
 	if err != nil {
 		return err
 	}
 
-	err = v.upload(v.c, v.c.bounds)
+	err = view.upload(view.server, view.server.bounds)
 	if err != nil {
 		return err
 	}
 
-	v.pressed = make(map[uint32]uint32)
-	defer v.release()
+	view.pressed = make(map[uint32]uint32)
+	defer view.release()
 
-	err = v.selectMode(v.selecting)
+	err = view.selectMode(view.selecting)
 	if err != nil {
 		return err
 	}
 
-	if v.ui.connected != nil {
-		v.ui.connected()
+	if view.ui.connected != nil {
+		view.ui.connected(view.server.bounds.Size())
 	}
 
 	frames := make(chan frame)
@@ -226,7 +226,9 @@ func (v *viewer) run() error {
 	stop := make(chan struct{})
 	defer close(stop)
 
-	go v.c.decode(frames, ack, stop)
+	go view.server.decode(frames, ack, stop)
+
+	var retriedLayout bool
 
 	tick := time.NewTicker(6 * time.Millisecond)
 	defer tick.Stop()
@@ -238,44 +240,57 @@ func (v *viewer) run() error {
 		)
 
 		select {
-		case f := <-frames:
-			if f.err != nil {
-				return f.err
+		case update := <-frames:
+			if update.err != nil {
+				return update.err
 			}
 
-			err := v.upload(v.c, f.dirty)
+			err := view.upload(view.server, update.dirty)
 			if err != nil {
 				return err
 			}
 
-			shape = v.c.cursor
-			v.c.cursor = nil
+			// Consume metadata before acknowledging ownership back to the decoder.
+			layoutUpdate := view.server.desktop
+			view.server.desktop = nil
+
+			if layoutUpdate != nil && view.ui.layoutChanged != nil {
+				view.ui.layoutChanged(layoutUpdate)
+			}
+
+			shape = view.server.cursor
+			view.server.cursor = nil
 			ack <- struct{}{}
 
-			err = v.c.request(v.requestedRegion(), true)
+			// TightVNC may reply to the first request with geometry alone.
+			// Retry once without forcing a full refresh on every layout report.
+			retry := layoutUpdate != nil && update.dirty.Empty() && !retriedLayout
+			retriedLayout = retriedLayout || retry
+
+			err = view.server.request(view.requestedRegion(), !retry)
 			if err != nil {
 				return err
 			}
 
-			changed = f.dirty.Overlaps(v.source())
+			changed = update.dirty.Overlaps(view.source())
 		case <-tick.C:
 		}
 
-		redraw, err := v.poll()
+		redraw, err := view.poll()
 		if err != nil {
 			return err
 		}
 
-		cursorChanged, err := v.updateCursor(shape)
+		cursorChanged, err := view.updateCursor(shape)
 		if err != nil {
 			return err
 		}
 
 		if changed || redraw || cursorChanged {
-			l := v.layout(v.source())
-			box, zoom := v.pick.overlay(l)
+			placement := view.layout(view.source())
+			box, zoom := view.pick.overlay(placement)
 
-			err := v.draw(l, box, zoom)
+			err := view.draw(placement, box, zoom)
 			if err != nil {
 				return err
 			}
@@ -283,15 +298,15 @@ func (v *viewer) run() error {
 	}
 }
 
-func (v *viewer) snap() {
-	if !v.pick.dragging {
-		v.fitWindow(v.source(), currentSize)
+func (view *viewer) snap() {
+	if !view.pick.dragging {
+		view.fitWindow(view.source(), currentSize)
 	}
 }
 
-func inclusive(a, b image.Point) image.Rectangle {
-	r := image.Rect(a.X, a.Y, b.X, b.Y)
-	r.Max = r.Max.Add(image.Pt(1, 1))
+func inclusive(start, end image.Point) image.Rectangle {
+	rect := image.Rect(start.X, start.Y, end.X, end.Y)
+	rect.Max = rect.Max.Add(image.Pt(1, 1))
 
-	return r
+	return rect
 }

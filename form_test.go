@@ -7,15 +7,19 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/io/input"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/transfer"
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+	"io"
+	"strings"
 )
 
-func TestLauncherClicks(t *testing.T) {
-	u := newLauncher(t.TempDir())
-	u.hosts = []string{"example", "lab"}
+func TestLauncherClicks(test *testing.T) {
+	launcher := newLauncher(test.TempDir())
+	launcher.hosts = []string{"example", "lab"}
 
 	var (
 		ops    op.Ops
@@ -25,21 +29,21 @@ func TestLauncherClicks(t *testing.T) {
 	draw := func() {
 		ops.Reset()
 
-		g := gl.Context{
-			Constraints: gl.Exact(image.Pt(850, 710)),
+		ctx := gl.Context{
+			Constraints: gl.Exact(image.Pt(900, 650)),
 			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
 			Now:         time.Now(),
 			Ops:         &ops,
 			Source:      router.Source(),
 		}
 
-		u.layout(g)
+		launcher.layout(ctx)
 
 		router.Frame(&ops)
 	}
 
-	click := func(x, y float32) {
-		position := f32.Pt(x, y)
+	click := func(left, top float32) {
+		position := f32.Pt(left, top)
 
 		move := pointer.Event{Source: pointer.Mouse, Kind: pointer.Move, Position: position}
 		press := pointer.Event{Source: pointer.Mouse, Kind: pointer.Press, Position: position, Buttons: pointer.ButtonPrimary}
@@ -53,51 +57,122 @@ func TestLauncherClicks(t *testing.T) {
 
 	draw()
 
-	click(680, 196)
+	click(680, 253)
 
-	if !u.ssh {
-		t.Fatal("SSH toggle")
+	if !launcher.ssh {
+		test.Fatal("SSH toggle")
 	}
 
-	click(800, 270)
+	click(849, 332)
 
-	if !u.showHosts {
-		t.Fatal("SSH dropdown")
+	if !launcher.showHosts {
+		test.Fatal("SSH dropdown")
 	}
 
-	click(300, 306)
+	click(300, 366)
 
-	if u.host.Text() != "example" || u.showHosts {
-		t.Fatalf("alias %q", u.host.Text())
+	if launcher.host.Text() != "example" || launcher.showHosts {
+		test.Fatalf("alias %q", launcher.host.Text())
 	}
 
-	click(735, 363)
+	click(411, 98)
+	click(735, 182)
 
-	if u.mode != 2 {
-		t.Fatal("crop selector")
+	if launcher.mode != 2 {
+		test.Fatal("crop selector")
 	}
 
-	click(530, 366)
+	click(530, 182)
 
-	if u.mode != 1 {
-		t.Fatal("select on connect")
+	if launcher.mode != 1 {
+		test.Fatal("select on connect")
 	}
 
-	click(775, 43)
+	click(694, 615)
 
-	if u.failure || u.original != "example" {
-		t.Fatal("save", u.status)
+	if launcher.failure || launcher.original != "example" {
+		test.Fatal("save", launcher.status)
 	}
 
-	click(100, 96)
+	click(100, 140)
 
-	if u.original != "" || u.ssh {
-		t.Fatal("new profile")
+	if launcher.original != "" || launcher.ssh {
+		test.Fatal("new profile")
 	}
 
-	click(65, 195)
+	click(65, 235)
 
-	if u.original != "example" || !u.ssh {
-		t.Fatal("restore")
+	if launcher.original != "example" || !launcher.ssh {
+		test.Fatal("restore")
+	}
+
+	launcher.target.Desktop = &desktopLayout{6000, 2520, []string{"3440x1440+0+1080", "2560x1080+432+0", "2560x1080+3440+1320"}}
+	click(411, 98)
+	click(490, 410)
+
+	check := func(want string) {
+		test.Helper()
+
+		draft, err := launcher.profile()
+		if err != nil || draft.Crop != want {
+			test.Fatalf("got %q (%v), want %q", draft.Crop, err, want)
+		}
+	}
+
+	check("3440x1440+0+1080")
+	click(656, 424)
+	check("2560x1080+3440+1320")
+	click(477, 344)
+	check("2560x1080+432+0")
+
+	drag := func(startX, startY, dx, dy float32) {
+		start := f32.Pt(startX, startY)
+		end := f32.Pt(startX+dx, startY+dy)
+		router.Queue(pointer.Event{Kind: pointer.Move, Position: start}, pointer.Event{Kind: pointer.Press, Position: start, Buttons: pointer.ButtonPrimary})
+		draw()
+		router.Queue(pointer.Event{Kind: pointer.Move, Position: end, Buttons: pointer.ButtonPrimary})
+		draw()
+		router.Queue(pointer.Event{Kind: pointer.Release, Position: end})
+		draw()
+		draw()
+	}
+
+	drag(480, 350, -50, 0)
+	check("2560x1080+0+0")
+	drag(386, 310, 30, 30)
+	check("2043x562+517+518")
+	click(423, 535)
+	click(420, 497)
+
+	if launcher.cursor != 2 || launcher.cursorOpen {
+		test.Fatal("cursor menu")
+	}
+
+	click(699, 614)
+
+	saved, err := loadSettings(launcher.path)
+	if err != nil || len(saved.Profiles) != 1 || len(saved.Profiles[0].Desktop.screens()) != 3 {
+		test.Fatal("saved layout", err)
+	}
+
+	click(680, 142)
+
+	router.Queue(transfer.DataEvent{Type: "application/text", Open: func() io.ReadCloser {
+		return io.NopCloser(strings.NewReader("1920x1080+0+0\n"))
+	}})
+
+	draw()
+	check("1920x1080+0+0")
+	router.Queue(key.Event{Name: "3", Modifiers: key.ModCtrl, State: key.Press})
+	draw()
+
+	if launcher.tab != advancedTab {
+		test.Fatal("tab shortcut")
+	}
+
+	launcher.host.SetText("other")
+
+	if launcher.desktop() != nil {
+		test.Fatal("stale desktop for different host")
 	}
 }
