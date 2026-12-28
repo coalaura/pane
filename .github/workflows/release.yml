@@ -65,7 +65,7 @@ jobs:
           generate: false
           output: ${{ env.BINARY }}
           go-flags: |
-            -ldflags=-X main.version=${{ github.ref_name }}
+            -ldflags=-H=windowsgui -X main.version=${{ github.ref_name }}
 
       - name: Sign binary
         id: sign

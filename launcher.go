@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"log"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -195,6 +197,7 @@ func (launcher *launcher) collect(probe bool) (profile, error) {
 func (launcher *launcher) report(err error) {
 	launcher.status = err.Error()
 	launcher.failure = true
+	log.Print(err)
 }
 
 func (launcher *launcher) notice(message string) {
@@ -516,14 +519,21 @@ func sameTarget(first, second profile) bool {
 }
 
 func launch() {
-	go func() {
-		home, err := os.UserHomeDir()
-		if err == nil {
-			err = newLauncher(home).loop()
-		}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		log.Print(err)
+		os.Exit(1)
+	}
 
+	err = startGUILog(home)
+	if err != nil {
+		log.Printf("open pane log: %v", err)
+	}
+
+	go func() {
+		err := newLauncher(home).loop()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "pane:", err)
+			log.Print(err)
 			os.Exit(1)
 		}
 
@@ -531,6 +541,28 @@ func launch() {
 	}()
 
 	app.Main()
+}
+
+func startGUILog(home string) error {
+	dir := filepath.Join(home, ".local")
+
+	err := os.MkdirAll(dir, 0700)
+	if err != nil {
+		return err
+	}
+
+	file, err := os.OpenFile(filepath.Join(dir, "pane.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+	if err != nil {
+		return err
+	}
+
+	os.Stdout = file
+	os.Stderr = file
+
+	log.SetOutput(file)
+	log.Printf("pane %s", version)
+
+	return nil
 }
 
 func newLauncher(home string) *launcher {

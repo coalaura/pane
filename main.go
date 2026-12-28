@@ -220,6 +220,7 @@ func main() {
 		return
 	}
 
+	attachCLIConsole()
 	runtime.LockOSThread()
 
 	err := newCommand(run).Run(context.Background(), os.Args)

@@ -46,7 +46,7 @@ go build .
 
 ### Launcher
 
-Start the graphical launcher by running `pane` with no arguments or passing `--gui`:
+Start the graphical launcher by running `pane` with no arguments or passing `--gui`. The Windows release opens the launcher without a console window. Launcher diagnostics are appended to `~/.local/pane.log`.
 
 ```sh
 pane
@@ -59,6 +59,8 @@ pane [flags] [host:port]
 ```
 
 If `host:port` is omitted when flags are given, `pane` connects to `127.0.0.1:5900`.
+
+The Windows release attaches to the calling console in command-line mode. To make an interactive shell wait for `pane.exe` (for example, when entering a password), use `start /wait pane.exe ...` in Command Prompt or `Start-Process .\pane.exe -NoNewWindow -Wait -ArgumentList '...'` in PowerShell.
 
 ```sh
 # Connect directly to a VNC server
