@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"gioui.org/font"
 	"gioui.org/io/key"
@@ -269,6 +270,8 @@ func (launcher *launcher) input(ed *widget.Editor, hint string) element {
 				editor.HintColor = faint
 				editor.SelectionColor = rgb(0x304971)
 
+				handleWordDeletion(ctx, ed)
+
 				return editor.Layout(ctx)
 			})
 		})(ctx)
@@ -424,4 +427,59 @@ func divider(ctx contextUI) dims {
 	fill(ctx, line)
 
 	return dims{Size: ctx.Constraints.Max}
+}
+
+func handleWordDeletion(ctx contextUI, editor *widget.Editor) {
+	if editor.ReadOnly || !ctx.Focused(editor) {
+		return
+	}
+
+	// Gio v0.10.3 routes these keys to the editor but ignores them in its Ctrl shortcut handler.
+	backward := key.Filter{Focus: editor, Name: key.NameDeleteBackward, Required: key.ModCtrl}
+	forward := key.Filter{Focus: editor, Name: key.NameDeleteForward, Required: key.ModCtrl}
+
+	for {
+		input, ok := ctx.Event(backward, forward)
+		if !ok {
+			return
+		}
+
+		press := input.(key.Event)
+		if press.State == key.Press {
+			deleteEditorWord(editor, press.Name == key.NameDeleteBackward)
+		}
+	}
+}
+
+func deleteEditorWord(editor *widget.Editor, backward bool) {
+	start, end := editor.Selection()
+	if start == end {
+		step, offset := 1, 0
+		if backward {
+			step, offset = -1, -1
+		}
+
+		text := []rune(editor.Text())
+		seenWord := false
+
+		for index := end + offset; index >= 0 && index < len(text); index += step {
+			if unicode.IsSpace(text[index]) {
+				if seenWord {
+					break
+				}
+			} else {
+				seenWord = true
+			}
+
+			end += step
+		}
+
+		if start == end {
+			return
+		}
+
+		editor.SetCaret(start, end)
+	}
+
+	editor.Insert("")
 }

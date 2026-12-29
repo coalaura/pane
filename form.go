@@ -102,6 +102,8 @@ func (launcher *launcher) searchBox(ctx contextUI) dims {
 			ed.TextSize = 13
 			ed.HintColor = faint
 
+			handleWordDeletion(ctx, &launcher.search)
+
 			return ed.Layout(ctx)
 		}), gl.Rigid(launcher.label("/", 12, muted, false)))
 	})(ctx)

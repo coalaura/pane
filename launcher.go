@@ -490,6 +490,8 @@ func (launcher *launcher) loop() error {
 					launcher.focus = false
 				}
 
+				handleWordDeletion(gtx, &launcher.password)
+
 				for {
 					ev, ok := launcher.password.Update(gtx)
 					if !ok {

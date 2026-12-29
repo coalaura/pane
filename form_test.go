@@ -2,6 +2,8 @@ package main
 
 import (
 	"image"
+	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,8 +15,7 @@ import (
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
-	"io"
-	"strings"
+	"gioui.org/widget"
 )
 
 func TestLauncherClicks(test *testing.T) {
@@ -244,4 +245,61 @@ func TestLauncherClicks(test *testing.T) {
 	if launcher.settingsOpen {
 		test.Fatal("settings Back button did not close settings")
 	}
+}
+
+func TestLauncherWordDeletion(test *testing.T) {
+	launcher := newLauncher(test.TempDir())
+
+	var (
+		ops    op.Ops
+		router input.Router
+	)
+
+	draw := func(focus *widget.Editor) {
+		ops.Reset()
+		ctx := gl.Context{
+			Constraints: gl.Exact(image.Pt(900, 650)),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Now:         time.Now(),
+			Ops:         &ops,
+			Source:      router.Source(),
+		}
+
+		if focus != nil {
+			ctx.Execute(key.FocusCmd{Tag: focus})
+		}
+
+		launcher.layout(ctx)
+		router.Frame(&ops)
+	}
+
+	press := func(name key.Name, modifiers key.Modifiers) {
+		router.Queue(key.Event{Name: name, Modifiers: modifiers, State: key.Press})
+		draw(nil)
+	}
+
+	check := func(editor *widget.Editor, want string) {
+		test.Helper()
+		if got := editor.Text(); got != want {
+			test.Fatalf("text = %q, want %q", got, want)
+		}
+	}
+
+	launcher.name.SetText("main cafe\u0301  ")
+	draw(&launcher.name)
+	launcher.name.SetCaret(launcher.name.Len(), launcher.name.Len())
+	press(key.NameDeleteBackward, key.ModCtrl)
+	check(&launcher.name, "main ")
+	press("Z", key.ModCtrl)
+	check(&launcher.name, "main cafe\u0301  ")
+	launcher.name.SetCaret(4, 0)
+	press(key.NameDeleteForward, key.ModCtrl)
+	check(&launcher.name, " cafe\u0301  ")
+
+	launcher.search.SetText("  remote desktop")
+	draw(&launcher.search)
+	press(key.NameDeleteForward, key.ModCtrl)
+	check(&launcher.search, " desktop")
+	press(key.NameDeleteForward, 0)
+	check(&launcher.search, "desktop")
 }
