@@ -6,9 +6,12 @@ import (
 	"image/color"
 	"strings"
 
+	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	gl "gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -33,6 +36,16 @@ func (launcher *launcher) layout(ctx contextUI) dims {
 
 	launcher.shortcuts(ctx)
 
+	if launcher.profileMenuOpen {
+		_, pressed := ctx.Event(pointer.Filter{Target: &launcher.profileMenuOpen, Kinds: pointer.Press})
+		if pressed {
+			launcher.closeProfileMenu(ctx)
+		} else if !launcher.profileMenuFocused(ctx) {
+			launcher.profileMenuOpen = false
+			launcher.confirm = false
+		}
+	}
+
 	if launcher.focusEditor != nil {
 		ctx.Execute(key.FocusCmd{Tag: launcher.focusEditor})
 		launcher.focusEditor.SetCaret(0, launcher.focusEditor.Len())
@@ -41,10 +54,19 @@ func (launcher *launcher) layout(ctx contextUI) dims {
 
 	sidebar := min(unit.Dp(220), ctx.Metric.PxToDp(ctx.Constraints.Max.X)*.26)
 
-	return row(ctx, gl.Rigid(width(sidebar, launcher.sidebar)), gl.Flexed(1, func(ctx contextUI) dims {
+	dimensions := row(ctx, gl.Rigid(width(sidebar, launcher.sidebar)), gl.Flexed(1, func(ctx contextUI) dims {
 		return col(ctx, gl.Rigid(padded(28, 0, launcher.header)), gl.Rigid(padded(28, 0, launcher.tabs)), gl.Rigid(divider),
 			gl.Flexed(1, launcher.content), gl.Rigid(divider), gl.Rigid(padded(28, 16, launcher.footer)))
 	}))
+
+	if launcher.profileMenuOpen {
+		// The deferred menu sits above this click-away area.
+		bounds := clip.Rect{Max: dimensions.Size}.Push(ctx.Ops)
+		event.Op(ctx.Ops, &launcher.profileMenuOpen)
+		bounds.Pop()
+	}
+
+	return dimensions
 }
 
 func (launcher *launcher) sidebar(ctx contextUI) dims {
@@ -56,7 +78,7 @@ func (launcher *launcher) sidebar(ctx contextUI) dims {
 
 	settingsButton := launcher.button("settings", "Settings", settingsIcon, plain, func() {
 		launcher.changeTab(launcher.tab)
-		launcher.menu = "settings"
+		launcher.settingsOpen = true
 	})
 
 	return col(ctx, gl.Rigid(padded(22, 0, func(ctx contextUI) dims {
@@ -159,11 +181,6 @@ func (launcher *launcher) header(ctx contextUI) dims {
 		route = "ssh / " + launcher.host.Text()
 	}
 
-	more := launcher.button("more", "", moreIcon, plain, func() {
-		launcher.changeTab(launcher.tab)
-		launcher.menu = "profile"
-	})
-
 	return row(fixed(ctx, 78), gl.Rigid(func(ctx contextUI) dims {
 		ctx.Constraints.Max.X = ctx.Constraints.Max.X / 2
 
@@ -177,7 +194,7 @@ func (launcher *launcher) header(ctx contextUI) dims {
 				return launcher.label(route, 12, muted, false)(ctx)
 			})
 		}),
-		gl.Rigid(gap(9)), gl.Rigid(width(30, more)))
+		gl.Rigid(gap(9)), gl.Rigid(width(30, launcher.profileActions)))
 }
 
 func (launcher *launcher) tabs(ctx contextUI) dims {
@@ -232,8 +249,8 @@ func (launcher *launcher) content(ctx contextUI) dims {
 		})
 	}
 
-	if launcher.menu != "" {
-		launcher.menuRows(add)
+	if launcher.settingsOpen {
+		launcher.settingsRows(add)
 	} else {
 		switch launcher.tab {
 		case connectionTab:

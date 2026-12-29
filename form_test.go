@@ -175,4 +175,73 @@ func TestLauncherClicks(test *testing.T) {
 	if launcher.desktop() != nil {
 		test.Fatal("stale desktop for different host")
 	}
+
+	click(857, 39)
+
+	if !launcher.profileMenuOpen || launcher.tab != advancedTab || !router.Source().Focused(launcher.clickable("renameProfile")) {
+		test.Fatal("profile menu did not open on the current tab")
+	}
+
+	click(285, 98)
+
+	if launcher.profileMenuOpen || launcher.tab != advancedTab {
+		test.Fatal("clicking outside the profile menu changed the tab")
+	}
+
+	click(857, 39)
+	router.MoveFocus(key.FocusForward)
+	draw()
+
+	if !launcher.profileMenuOpen || !router.Source().Focused(launcher.clickable("duplicate")) {
+		test.Fatal("Tab did not move focus within the menu")
+	}
+
+	router.MoveFocus(key.FocusForward)
+	draw()
+	router.MoveFocus(key.FocusForward)
+	draw()
+
+	if launcher.profileMenuOpen {
+		test.Fatal("the menu stayed open after Tab moved focus outside")
+	}
+
+	click(857, 39)
+	click(815, 137)
+
+	if !launcher.profileMenuOpen || !launcher.confirm || len(launcher.cfg.Profiles) != 1 {
+		test.Fatal("profile deletion did not wait for confirmation")
+	}
+
+	router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	draw()
+
+	if launcher.profileMenuOpen || launcher.confirm || launcher.tab != advancedTab || !router.Source().Focused(launcher.clickable("more")) {
+		test.Fatal("Escape did not dismiss the menu and restore trigger focus")
+	}
+
+	click(857, 39)
+	click(815, 137)
+	click(815, 137)
+
+	if launcher.profileMenuOpen || launcher.confirm || len(launcher.cfg.Profiles) != 0 {
+		test.Fatal("confirmed deletion did not remove the profile and close the menu")
+	}
+
+	click(90, 616)
+
+	if !launcher.settingsOpen {
+		test.Fatal("settings did not open")
+	}
+
+	click(750, 270)
+
+	if !launcher.settingsOpen {
+		test.Fatal("settings Back button extended across the form")
+	}
+
+	click(276, 270)
+
+	if launcher.settingsOpen {
+		test.Fatal("settings Back button did not close settings")
+	}
 }

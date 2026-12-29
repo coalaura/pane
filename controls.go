@@ -9,6 +9,7 @@ import (
 	"gioui.org/font"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -19,12 +20,13 @@ import (
 	"golang.org/x/exp/shiny/materialdesign/icons"
 )
 
+const compactButtonHeight unit.Dp = 30
+
 const (
 	plain style = iota
 	outlined
 	primary
 	active
-	warning
 )
 
 type contextUI = gl.Context
@@ -54,6 +56,7 @@ var (
 	monitorIcon    = icon(icons.HardwareDesktopWindows)
 	addIcon        = icon(icons.ContentAdd)
 	arrowIcon      = icon(icons.NavigationArrowForward)
+	backIcon       = icon(icons.NavigationArrowBack)
 	copyIcon       = icon(icons.ActionCode)
 	deleteIcon     = icon(icons.ActionDelete)
 	resetIcon      = icon(icons.NavigationRefresh)
@@ -102,7 +105,11 @@ func (launcher *launcher) click(ctx contextUI, id string, action func(), draw fu
 
 	click, ok := clickable.Update(ctx)
 	if ok {
-		launcher.menu = ""
+		launcher.settingsOpen = false
+
+		if id != "more" && id != "delete" {
+			launcher.profileMenuOpen = false
+		}
 
 		if id != "cursor" {
 			launcher.cursorOpen = false
@@ -152,8 +159,6 @@ func (launcher *launcher) button(id, title string, ic *widget.Icon, kind style, 
 				fg = accent
 				bg = selected
 				stroke = rgb(0x577ab8)
-			case warning:
-				fg = danger
 			case plain:
 				bg = color.NRGBA{}
 				fg = muted
@@ -199,6 +204,23 @@ func (launcher *launcher) button(id, title string, ic *widget.Icon, kind style, 
 
 				return row(ctx, gl.Rigid(glyph(ic, 17, fg)), gl.Rigid(gap(7)), gl.Rigid(launcher.label(title, 13, fg, kind == primary)))
 			})
+		})
+	}
+}
+
+func (launcher *launcher) compactButton(id, title string, ic *widget.Icon, tint color.NRGBA, action func()) element {
+	return func(ctx contextUI) dims {
+		return launcher.click(fixed(ctx, compactButtonHeight), id, action, func(ctx contextUI, hot bool) dims {
+			semantic.Button.Add(ctx.Ops)
+			semantic.LabelOp(title).Add(ctx.Ops)
+
+			if hot {
+				panel(ctx, hover, faint)
+			}
+
+			return padded(8, 0, func(ctx contextUI) dims {
+				return row(ctx, gl.Rigid(glyph(ic, 16, tint)), gl.Rigid(gap(8)), gl.Flexed(1, launcher.label(title, 13, tint, false)))
+			})(ctx)
 		})
 	}
 }

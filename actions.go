@@ -9,15 +9,19 @@ import (
 	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/semantic"
 	"gioui.org/io/transfer"
 	gl "gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
 )
 
+const profileMenuPadding unit.Dp = 4
+
 func (launcher *launcher) changeTab(tab int) {
 	launcher.tab = tab
-	launcher.menu = ""
+	launcher.settingsOpen = false
+	launcher.profileMenuOpen = false
 	launcher.confirm = false
 	launcher.showHosts = false
 	launcher.cursorOpen = false
@@ -56,59 +60,125 @@ func (launcher *launcher) newProfile(duplicate bool) {
 	launcher.rename()
 }
 
-func (launcher *launcher) menuRows(add func(unit.Dp, element)) {
-	if launcher.menu == "settings" {
-		add(22, launcher.label("Settings", 17, ink, true))
-		grid := !launcher.cfg.HideGrid
+func (launcher *launcher) settingsRows(add func(unit.Dp, element)) {
+	add(22, launcher.label("Settings", 17, ink, true))
+	grid := !launcher.cfg.HideGrid
 
-		add(14, func(ctx contextUI) dims {
-			dimensions := launcher.toggle("grid", "Show grid in crop preview", &grid)(ctx)
+	add(14, func(ctx contextUI) dims {
+		dimensions := launcher.toggle("grid", "Show grid in crop preview", &grid)(ctx)
 
-			if grid == launcher.cfg.HideGrid {
-				cfg := launcher.cfg
-				cfg.HideGrid = !grid
+		if grid == launcher.cfg.HideGrid {
+			cfg := launcher.cfg
+			cfg.HideGrid = !grid
 
-				err := cfg.save(launcher.path)
-				if err != nil {
-					launcher.report(err)
-				} else {
-					launcher.cfg = cfg
-				}
-
-				launcher.menu = "settings"
+			err := cfg.save(launcher.path)
+			if err != nil {
+				launcher.report(err)
+			} else {
+				launcher.cfg = cfg
 			}
 
-			return dimensions
-		})
-
-		add(12, launcher.paragraph(launcher.path, 12, muted))
-	} else {
-		add(20, launcher.button("renameProfile", "Rename", editIcon, outlined, launcher.rename))
-
-		add(10, launcher.button("duplicate", "Duplicate", duplicateIcon, outlined, func() {
-			launcher.newProfile(true)
-		}))
-
-		if launcher.original != "" {
-			label := "Delete profile"
-
-			if launcher.confirm {
-				label = "Confirm deletion of " + launcher.original
-			}
-
-			add(10, launcher.button("delete", label, deleteIcon, warning, func() {
-				launcher.remove()
-
-				if launcher.confirm {
-					launcher.menu = "profile"
-				}
-			}))
+			launcher.settingsOpen = true
 		}
+
+		return dimensions
+	})
+
+	add(12, launcher.paragraph(launcher.path, 12, muted))
+	add(16, width(76, launcher.compactButton("back", "Back", backIcon, muted, func() {
+		launcher.changeTab(launcher.tab)
+	})))
+}
+
+func (launcher *launcher) profileActions(ctx contextUI) dims {
+	trigger := launcher.click(fixed(ctx, 32), "more", func() {
+		if launcher.profileMenuOpen {
+			launcher.closeProfileMenu(ctx)
+		} else {
+			launcher.profileMenuOpen = true
+			ctx.Execute(key.FocusCmd{Tag: launcher.clickable("renameProfile")})
+		}
+	}, func(ctx contextUI, hot bool) dims {
+		semantic.Button.Add(ctx.Ops)
+		semantic.LabelOp("Profile actions").Add(ctx.Ops)
+
+		tint := muted
+
+		if launcher.profileMenuOpen {
+			panel(ctx, selected, edge)
+			tint = accent
+		} else if hot {
+			panel(ctx, hover, faint)
+			tint = ink
+		}
+
+		return gl.Center.Layout(ctx, glyph(moreIcon, 18, tint))
+	})
+
+	if launcher.profileMenuOpen {
+		rows := 2
+		if launcher.original != "" {
+			rows++
+		}
+
+		// Defer the dropdown so it paints and receives input above the form.
+		menuWidth := ctx.Dp(156)
+		menuHeight := 2*ctx.Dp(profileMenuPadding) + rows*ctx.Dp(compactButtonHeight)
+
+		offset := op.Offset(image.Pt(trigger.Size.X-menuWidth, trigger.Size.Y+ctx.Dp(4))).Push(ctx.Ops)
+		record := op.Record(ctx.Ops)
+
+		ctx.Constraints = gl.Exact(image.Pt(menuWidth, menuHeight))
+		launcher.profileMenu(ctx)
+
+		op.Defer(ctx.Ops, record.Stop())
+		offset.Pop()
 	}
 
-	add(16, launcher.button("back", "Back", nil, plain, func() {
-		launcher.changeTab(launcher.tab)
-	}))
+	return trigger
+}
+
+func (launcher *launcher) profileMenu(ctx contextUI) dims {
+	panel(ctx, field, edge)
+
+	rename := launcher.compactButton("renameProfile", "Rename", editIcon, ink, launcher.rename)
+	duplicate := launcher.compactButton("duplicate", "Duplicate", duplicateIcon, ink, func() {
+		launcher.newProfile(true)
+	})
+
+	return padded(profileMenuPadding, profileMenuPadding, func(ctx contextUI) dims {
+		if launcher.original == "" {
+			return col(ctx, gl.Rigid(rename), gl.Rigid(duplicate))
+		}
+
+		label := "Delete profile"
+		if launcher.confirm {
+			label = "Confirm delete"
+		}
+
+		remove := launcher.compactButton("delete", label, deleteIcon, danger, func() {
+			confirming := launcher.confirm
+			launcher.remove()
+
+			if confirming {
+				launcher.closeProfileMenu(ctx)
+			}
+		})
+
+		return col(ctx, gl.Rigid(rename), gl.Rigid(duplicate), gl.Rigid(remove))
+	})(ctx)
+}
+
+func (launcher *launcher) closeProfileMenu(ctx contextUI) {
+	launcher.profileMenuOpen = false
+	launcher.confirm = false
+
+	ctx.Execute(key.FocusCmd{Tag: launcher.clickable("more")})
+	ctx.Execute(op.InvalidateCmd{})
+}
+
+func (launcher *launcher) profileMenuFocused(ctx contextUI) bool {
+	return ctx.Focused(launcher.clickable("renameProfile")) || ctx.Focused(launcher.clickable("duplicate")) || (launcher.original != "" && ctx.Focused(launcher.clickable("delete")))
 }
 
 func (launcher *launcher) pasteCrop(ctx contextUI) {
@@ -176,11 +246,11 @@ func (launcher *launcher) shortcuts(ctx contextUI) {
 	if !editing {
 		filters = append(filters, key.Filter{Name: "/"})
 
-		if launcher.tab == displayTab && launcher.menu == "" {
+		if launcher.tab == displayTab && !launcher.settingsOpen && !launcher.profileMenuOpen {
 			filters = append(filters, key.Filter{Name: "V", Required: key.ModCtrl})
 		}
 
-		if launcher.menu == "" && !launcher.cursorOpen && !launcher.showHosts && !launcher.buttonFocused(ctx) {
+		if !launcher.settingsOpen && !launcher.profileMenuOpen && !launcher.cursorOpen && !launcher.showHosts && !launcher.buttonFocused(ctx) {
 			filters = append(filters, key.Filter{Name: key.NameReturn})
 		}
 	}
@@ -213,8 +283,12 @@ func (launcher *launcher) shortcuts(ctx contextUI) {
 			case key.NameReturn:
 				launcher.submit(true)
 			case key.NameEscape:
-				launcher.changeTab(launcher.tab)
-				ctx.Execute(key.FocusCmd{})
+				if launcher.profileMenuOpen {
+					launcher.closeProfileMenu(ctx)
+				} else {
+					launcher.changeTab(launcher.tab)
+					ctx.Execute(key.FocusCmd{})
+				}
 			}
 		}
 

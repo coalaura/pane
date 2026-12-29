@@ -54,9 +54,9 @@ type launcher struct {
 	crop                             [4]widget.Editor
 	ssh, hybrid, full, invert, debug bool
 	confirm, showHosts, cursorOpen   bool
+	settingsOpen, profileMenuOpen    bool
 	search, port                     widget.Editor
 	tab                              int
-	menu                             string
 	preview                          cropMap
 	target                           profile
 	initial                          profile
@@ -141,7 +141,8 @@ func (launcher *launcher) edit(entry profile) {
 	launcher.status = ""
 	launcher.confirm = false
 	launcher.showHosts = false
-	launcher.menu = ""
+	launcher.settingsOpen = false
+	launcher.profileMenuOpen = false
 	launcher.form.Position = gl.Position{}
 	launcher.hostList.Position = gl.Position{}
 }
