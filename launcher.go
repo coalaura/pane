@@ -464,8 +464,8 @@ func (launcher *launcher) loop() error {
 
 	var ops op.Ops
 
-	for {
-		switch event := window.Event().(type) {
+	for next := firstWindowEvent(window.Event); ; next = window.Event() {
+		switch event := next.(type) {
 		case app.ViewEvent:
 			styleWindow(event)
 		case app.DestroyEvent:
