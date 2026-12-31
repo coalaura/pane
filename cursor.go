@@ -23,6 +23,7 @@ type cursorShape struct {
 type cursorState struct {
 	shape  *cursorShape
 	hideAt time.Time
+	hidden bool
 }
 
 // TightVNC resends RichCursor on a non-incremental request, even for one
@@ -39,8 +40,11 @@ func (view *viewer) refreshCursor(now time.Time) error {
 
 func (view *viewer) advanceCursor(next *cursorShape) bool {
 	if !view.server.serverCursor {
-		if next != nil && len(next.pixels) != 0 {
+		if next != nil {
 			view.cursorDue = time.Time{}
+			if view.server.debugCursor && len(next.pixels) == 0 && !view.state.hidden {
+				fmt.Println("cursor: server sent an empty shape; using the default pointer until a visible shape arrives")
+			}
 		}
 
 		return view.state.advance(next, time.Now())
@@ -148,7 +152,8 @@ func (server *client) decodeCursor(encoding int32, hot, size image.Point) error 
 
 func (state *cursorState) advance(next *cursorShape, now time.Time) bool {
 	if next != nil {
-		if len(next.pixels) == 0 {
+		state.hidden = len(next.pixels) == 0
+		if state.hidden {
 			if state.hideAt.IsZero() && state.shape != nil {
 				state.hideAt = now.Add(120 * time.Millisecond)
 			}
@@ -180,6 +185,7 @@ func cursorMarker() *cursorShape {
 	for row := range shape.size.Y {
 		for column := range shape.size.X {
 			delta := image.Pt(column, row).Sub(shape.hot)
+
 			radiusSquared := delta.X*delta.X + delta.Y*delta.Y
 			if radiusSquared > 10 {
 				continue

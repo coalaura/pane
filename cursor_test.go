@@ -152,6 +152,47 @@ func TestTightCursorRefresh(test *testing.T) {
 	}
 }
 
+func TestTightHiddenCursor(test *testing.T) {
+	conn := new(recordingConn)
+	view := viewer{server: &client{Conn: conn, tight: true}}
+	size := image.Pt(80, 60)
+	placement := fit(image.Rectangle{Max: size}, size, size)
+
+	move := func(position int) {
+		test.Helper()
+
+		err := view.mouse(placement, image.Pt(position, 1), 0, false)
+		if err != nil {
+			test.Fatal(err)
+		}
+	}
+
+	move(1)
+	view.advanceCursor(&cursorShape{})
+
+	if !view.cursorDue.IsZero() {
+		test.Fatal("empty shape did not cancel pending refresh")
+	}
+
+	view.advanceCursor(nil)
+	move(2)
+
+	if !view.cursorDue.IsZero() || conn.out.Len() != 12 {
+		test.Fatal("expected only pointer events while the server cursor is hidden")
+	}
+
+	resize := &cursorShape{size: image.Pt(1, 1), pixels: []byte{255, 255, 255, 255}}
+	if !view.advanceCursor(resize) || view.state.shape != resize {
+		test.Fatal("visible cursor did not replace the default pointer")
+	}
+
+	move(3)
+
+	if view.cursorDue.IsZero() {
+		test.Fatal("visible shape did not restore cursor refreshes")
+	}
+}
+
 func TestPositionAndXCursor(test *testing.T) {
 	data := []byte{
 		0, 0, 0, 2,

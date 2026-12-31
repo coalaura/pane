@@ -97,6 +97,7 @@ func (view *viewer) release() error {
 	view.altGr = altGrState{}
 	view.pendingText = keyEvent{}
 	view.cursorDue = time.Time{}
+
 	if view.mask != 0 {
 		view.mask = 0
 
@@ -144,7 +145,9 @@ func (view *viewer) mouse(placement layout, position image.Point, button int, do
 
 	view.last = point
 
-	if view.server.tight && !view.server.serverCursor && view.cursorDue.IsZero() {
+	// Forced refreshes only repeat a hidden cursor. The server will
+	// announce the next visible shape through normal incremental updates.
+	if view.server.tight && !view.server.serverCursor && !view.state.hidden && view.cursorDue.IsZero() {
 		view.cursorDue = time.Now().Add(100 * time.Millisecond)
 	}
 
