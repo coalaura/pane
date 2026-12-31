@@ -8,6 +8,15 @@ import (
 	"time"
 )
 
+type cursorConn struct {
+	recordingConn
+	input *bytes.Reader
+}
+
+func (conn *cursorConn) Read(packet []byte) (int, error) {
+	return conn.input.Read(packet)
+}
+
 func TestCursorTransitions(test *testing.T) {
 	var state cursorState
 
@@ -47,6 +56,99 @@ func TestCursorNegotiation(test *testing.T) {
 
 	if !bytes.Equal(sessionFormat(true, false)[20:], []byte{2, 0, 0, 2, 0, 0, 0, 5, 0, 0, 0, 0}) {
 		test.Fatal("server mode must omit cursor extensions")
+	}
+}
+
+func TestTightCursorNegotiation(test *testing.T) {
+	// TightVNC offers classic authentication alongside its extensions.
+	banner := "RFB 003.008\n"
+	input := append([]byte(banner), 2, 1, 16, 0, 0, 0, 0)
+	input = append(input, 0, 8, 0, 6)
+	input = append(input, make([]byte, 20)...)
+	modes := []bool{false, true}
+
+	for _, serverCursor := range modes {
+		conn := &cursorConn{input: bytes.NewReader(input)}
+		server := client{Conn: conn, serverCursor: serverCursor}
+
+		err := server.handshake(nil)
+		if err != nil {
+			test.Fatal(err)
+		}
+
+		want := append([]byte(banner), 1, 1)
+		want = append(want, sessionFormat(serverCursor, true)...)
+
+		if !server.tight || !bytes.Equal(conn.out.Bytes(), want) {
+			test.Fatalf("unexpected TightVNC handshake for server cursor=%t: %x", serverCursor, conn.out.Bytes())
+		}
+	}
+}
+
+func TestCursorModes(test *testing.T) {
+	arrow := &cursorShape{size: image.Pt(1, 1), pixels: []byte{0, 0, 0, 255}}
+	resize := &cursorShape{size: image.Pt(1, 1), pixels: []byte{255, 255, 255, 255}}
+	modes := []bool{false, true}
+
+	for _, local := range modes {
+		view := viewer{server: new(client), localCursor: local}
+		if !view.advanceCursor(arrow) || !view.advanceCursor(resize) || view.state.shape != resize {
+			test.Fatalf("cursor change lost with local=%t", local)
+		}
+	}
+
+	view := viewer{server: &client{serverCursor: true}}
+	if !view.advanceCursor(nil) || view.advanceCursor(nil) {
+		test.Fatal("expected a persistent server cursor marker")
+	}
+
+	marker := view.state.shape
+	offset := 4 * (marker.hot.Y*marker.size.X + marker.hot.X)
+
+	if marker.pixels[offset+3] != 255 {
+		test.Fatal("invisible hotspot")
+	}
+}
+
+func TestTightCursorRefresh(test *testing.T) {
+	conn := new(recordingConn)
+	view := viewer{server: &client{Conn: conn, tight: true}}
+	size := image.Pt(80, 60)
+	placement := fit(image.Rect(100, 200, 180, 260), size, size)
+
+	err := view.mouse(placement, image.Pt(1, 2), 1, true)
+	if err != nil {
+		test.Fatal(err)
+	}
+
+	due := view.cursorDue
+
+	err = view.mouse(placement, image.Pt(3, 4), 0, false)
+	if err != nil || due.IsZero() || view.cursorDue != due {
+		test.Fatal("drag did not coalesce cursor requests", err)
+	}
+
+	conn.out.Reset()
+
+	err = view.refreshCursor(due.Add(-time.Millisecond))
+	if err != nil || conn.out.Len() != 0 {
+		test.Fatal("premature cursor refresh", err)
+	}
+
+	err = view.refreshCursor(due)
+	if err != nil || !view.cursorDue.IsZero() || !bytes.Equal(conn.out.Bytes(), []byte{3, 0, 0, 103, 0, 204, 0, 1, 0, 1}) {
+		test.Fatal("expected one pixel at the latest pointer position", conn.out.Bytes(), err)
+	}
+
+	err = view.mouse(placement, image.Pt(3, 4), 1, false)
+	if err != nil {
+		test.Fatal(err)
+	}
+
+	view.advanceCursor(&cursorShape{size: image.Pt(1, 1), pixels: []byte{0, 0, 0, 255}})
+
+	if !view.cursorDue.IsZero() {
+		test.Fatal("a normal cursor update should cancel the pending refresh")
 	}
 }
 

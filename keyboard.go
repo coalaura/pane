@@ -49,6 +49,10 @@ func (view *viewer) syncShift(keysym uint32, down bool) error {
 }
 
 func (view *viewer) keyboard(base uint32, down bool, mods modifiers) error {
+	return view.resolvedKey(base, letterCase(base, mods), down, mods)
+}
+
+func (view *viewer) resolvedKey(base, keysym uint32, down bool, mods modifiers) error {
 	if base == shiftLeft || base == shiftRight {
 		if !down {
 			delete(view.pressed, base)
@@ -87,7 +91,6 @@ func (view *viewer) keyboard(base uint32, down bool, mods modifiers) error {
 		return view.server.key(sent, false)
 	}
 
-	keysym := letterCase(base, mods)
 	if held && sent != keysym {
 		err := view.server.key(sent, false)
 		if err != nil {

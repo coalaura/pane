@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"image"
 	"syscall"
-	"time"
 	"unsafe"
 )
 
@@ -342,13 +341,9 @@ func (screen *display) applyCursor() {
 }
 
 func (view *viewer) updateCursor(next *cursorShape) (bool, error) {
-	if view.localCursor {
-		return false, nil
-	}
-
 	old := view.cursor
 
-	changed := !view.server.serverCursor && view.state.advance(next, time.Now())
+	changed := view.advanceCursor(next)
 	if changed {
 		view.cursor = 0
 		if view.state.shape != nil {
@@ -364,7 +359,7 @@ func (view *viewer) updateCursor(next *cursorShape) (bool, error) {
 	screenToClient.Call(view.hwnd, uintptr(unsafe.Pointer(&point)))
 	_, inside := view.layout(view.crop).remote(image.Pt(int(point.left), int(point.top)), false)
 
-	remote := (view.server.serverCursor || view.cursor != 0) && !view.selecting && inside && under == view.hwnd
+	remote := view.cursor != 0 && !view.selecting && inside && under == view.hwnd
 	if changed || remote != view.remote {
 		view.remote = remote
 		if inside || under == view.hwnd {
@@ -372,7 +367,7 @@ func (view *viewer) updateCursor(next *cursorShape) (bool, error) {
 		}
 
 		if view.server.debugCursor {
-			fmt.Printf("cursor: local pointer visible=%t\n", !remote)
+			fmt.Printf("cursor: remote shape active=%t\n", remote)
 		}
 	}
 

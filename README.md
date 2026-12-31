@@ -11,7 +11,7 @@ A VNC viewer for Windows and Linux built for viewing a remote desktop or a cropp
 - **Connection launcher**: Run `pane` without arguments (or with `--gui`) to manage saved connection profiles in `~/.config/pane.yml`, autocomplete SSH hosts from `~/.ssh/config`, detect remote monitor layouts, adjust crops on a preview diagram, and copy the equivalent CLI command. Credentials are never stored on disk.
 - **Interactive crop selection**: Press `F8` (or start with `--select`) to pick a region directly on the remote desktop with a pixel magnifier lens, single-pixel arrow adjustments, and corner switching.
 - **SSH tunneling**: Connect over SSH using either the built-in Go SSH client (`embedded`, reading `~/.ssh/config` and `~/.ssh/known_hosts` with optional post-quantum ML-KEM-768/X25519 key exchange via `--require-hybrid`) or system OpenSSH (`system`, including `ProxyJump` and custom `-F` configs).
-- **Cursor modes**: Render remote cursor shapes locally (`software`, with local pointer fallback), use the system pointer (`local`), or let the VNC server draw the cursor into the framebuffer (`server`).
+- **Cursor modes**: Render remote cursor shapes in the viewer (`software`) or with the system pointer (`local`). Both fall back to the default pointer when there is no shape. In `server` mode the server draws the cursor into the framebuffer and Pane marks the pointer position with a small dot.
 - **Native viewer backends**: Uses Win32 on Windows and SDL2 on Linux, supporting RFB 3.3, 3.7, and 3.8 with classic VNC password or no authentication, Hextile and Raw encodings, and TightVNC / ExtendedDesktopSize multi-monitor geometry detection.
 
 ## Screenshots
@@ -91,7 +91,7 @@ pane --ssh user@host --require-hybrid 127.0.0.1:5900
 | `--require-hybrid` | `false` | Require ML-KEM-768/X25519 SSH key exchange (`embedded` backend only) |
 | `--crop <WxH+X+Y>` | | Display a cropped region in combined desktop pixels |
 | `--select` | `false` | Start in interactive crop selection mode |
-| `--cursor <mode>` | `software` | Cursor mode: `software` (remote shape with local fallback), `local` (system pointer), or `server` (desktop pixels) |
+| `--cursor <mode>` | `software` | Cursor mode: `software` (draw the remote shape), `local` (system cursor with remote shape), or `server` (desktop pixels with a hotspot marker) |
 | `--full-updates` | `false` | Request updates for the entire desktop while keeping the display crop (uses more bandwidth) |
 | `--invert-scroll` | `false` | Reverse mouse wheel scroll direction |
 | `--debug-cursor` | `false` | Log cursor shapes and local cursor visibility |

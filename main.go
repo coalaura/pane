@@ -158,7 +158,7 @@ func newCommand(start func(options) error) *cli.Command {
 			&cli.StringFlag{
 				Name:        "cursor",
 				Value:       "software",
-				Usage:       "software (remote shape with local fallback), local (system pointer), or server (desktop pixels)",
+				Usage:       "software (draw the remote shape), local (system cursor with remote shape), or server (desktop pixels with a hotspot marker)",
 				Destination: &opts.cursorMode,
 			},
 			&cli.BoolFlag{

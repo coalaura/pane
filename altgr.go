@@ -1,6 +1,9 @@
 package main
 
-import "unicode"
+import (
+	"unicode"
+	"unicode/utf8"
+)
 
 type altGrState struct {
 	held    bool
@@ -24,6 +27,12 @@ func (view *viewer) handleKey(event keyEvent) error {
 	down := event.down
 	altGr := &view.altGr
 
+	// A dead key may have no text event. The next printable key will
+	// receive the composed text, so never send the dead key's base symbol.
+	if down || base == view.pendingText.base {
+		view.pendingText = keyEvent{}
+	}
+
 	// SDL may omit the AltGr text event normally delivered before the next key.
 	if altGr.waiting && (down || base == altGr.base || event.selector) {
 		err := view.finishAltGr()
@@ -38,14 +47,36 @@ func (view *viewer) handleKey(event keyEvent) error {
 		return nil
 	}
 
-	if down && event.printable && (altGr.held || event.active) {
-		altGr.base = base
-		altGr.waiting = true
+	if down && event.printable {
+		if altGr.held || event.active {
+			altGr.base = base
+			altGr.waiting = true
 
-		return nil
+			return nil
+		}
+
+		// SDL key codes omit the active layout's Shift level. Shortcuts
+		// still need the physical key even when SDL suppresses text input.
+		if !view.shortcutHeld() {
+			view.pendingText = event
+
+			return nil
+		}
 	}
 
 	return view.keyboard(base, down, event.mods)
+}
+
+func (view *viewer) shortcutHeld() bool {
+	modifiers := [...]uint32{0xffe3, 0xffe4, 0xffe9, 0xffea, 0xffeb, 0xffec}
+
+	for _, modifier := range modifiers {
+		if _, held := view.pressed[modifier]; held {
+			return true
+		}
+	}
+
+	return false
 }
 
 func (view *viewer) finishAltGr() error {
@@ -79,13 +110,29 @@ func (view *viewer) finishAltGr() error {
 }
 
 func (view *viewer) committedText(text string) error {
-	if !view.altGr.waiting || text == "" {
+	if text == "" {
 		return nil
 	}
 
-	view.altGr.waiting = false
+	if view.altGr.waiting {
+		view.altGr.waiting = false
 
-	return view.sendText(text)
+		return view.sendText(text)
+	}
+
+	event := view.pendingText
+	if !event.printable {
+		return nil
+	}
+
+	view.pendingText = keyEvent{}
+
+	character, size := utf8.DecodeRuneInString(text)
+	if event.base == 0 || size != len(text) || unicode.IsControl(character) {
+		return view.sendText(text)
+	}
+
+	return view.resolvedKey(event.base, textKeysym(character), true, event.mods)
 }
 
 // Held modifiers could turn text into a remote shortcut (RFC 6143, 7.5.4).
@@ -109,10 +156,7 @@ func (view *viewer) sendText(text string) error {
 			continue
 		}
 
-		keysym := uint32(character)
-		if keysym > 255 && keysym != 0x20ac {
-			keysym |= 0x01000000
-		}
+		keysym := textKeysym(character)
 
 		err := view.server.key(keysym, true)
 		if err != nil {
@@ -133,4 +177,12 @@ func (view *viewer) sendText(text string) error {
 	}
 
 	return nil
+}
+
+func textKeysym(character rune) uint32 {
+	if character > 255 && character != 0x20ac {
+		return 0x01000000 | uint32(character)
+	}
+
+	return uint32(character)
 }

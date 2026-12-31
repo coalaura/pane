@@ -86,13 +86,23 @@ static SDL_Texture *makeTexture(SDL_Renderer *renderer, int width, int height) {
 
 	return texture;
 }
+
+static SDL_Cursor *makeCursor(void *pixels, int width, int height, int left, int top) {
+	SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormatFrom(pixels, width, height, 32, 4 * width, SDL_PIXELFORMAT_BGRA32);
+	if (!surface) {
+		return NULL;
+	}
+
+	SDL_Cursor *cursor = SDL_CreateColorCursor(surface, left, top);
+	SDL_FreeSurface(surface);
+	return cursor;
+}
 */
 import "C"
 
 import (
 	"fmt"
 	"image"
-	"time"
 	"unsafe"
 )
 
@@ -101,6 +111,7 @@ type display struct {
 	renderer     *C.SDL_Renderer
 	texture      *C.SDL_Texture
 	cursor       *C.SDL_Texture
+	nativeCursor *C.SDL_Cursor
 	stripTexture *C.SDL_Texture
 	stripSize    image.Point
 	shortcuts    shortcutStrip
@@ -170,9 +181,7 @@ func (screen *display) close() {
 		C.SDL_ShowCursor(C.SDL_ENABLE)
 	}
 
-	if screen.cursor != nil {
-		C.SDL_DestroyTexture(screen.cursor)
-	}
+	screen.freeCursor()
 
 	if screen.texture != nil {
 		C.SDL_DestroyTexture(screen.texture)
@@ -384,7 +393,7 @@ func (view *viewer) event(input C.input) error {
 
 		return nil
 	case C.TEXT:
-		if view.selecting || !view.altGr.waiting {
+		if view.selecting || (!view.altGr.waiting && !view.pendingText.printable) {
 			return nil
 		}
 
@@ -515,35 +524,63 @@ func (view *viewer) poll() (bool, error) {
 	return redraw, nil
 }
 
-func (view *viewer) updateCursor(next *cursorShape) (bool, error) {
-	if view.localCursor {
-		return false, nil
+func (screen *display) freeCursor() {
+	if screen.nativeCursor != nil {
+		C.SDL_SetCursor(C.SDL_GetDefaultCursor())
+		C.SDL_FreeCursor(screen.nativeCursor)
+		screen.nativeCursor = nil
 	}
 
-	changed := !view.server.serverCursor && view.state.advance(next, time.Now())
-	if changed {
-		shape := view.state.shape
+	if screen.cursor != nil {
+		C.SDL_DestroyTexture(screen.cursor)
+		screen.cursor = nil
+	}
+}
 
-		if view.cursor != nil {
-			C.SDL_DestroyTexture(view.cursor)
-			view.cursor = nil
+func (view *viewer) loadCursor() error {
+	view.freeCursor()
+
+	shape := view.state.shape
+	if shape == nil {
+		return nil
+	}
+
+	width := C.int(shape.size.X)
+	height := C.int(shape.size.Y)
+	pixels := unsafe.Pointer(&shape.pixels[0])
+
+	if view.localCursor || view.server.serverCursor {
+		view.nativeCursor = C.makeCursor(pixels, width, height, C.int(shape.hot.X), C.int(shape.hot.Y))
+		if view.nativeCursor != nil {
+			return nil
 		}
+	}
 
-		if shape != nil {
-			width := C.int(shape.size.X)
-			height := C.int(shape.size.Y)
+	view.cursor = C.SDL_CreateTexture(view.renderer, C.SDL_PIXELFORMAT_BGRA32, C.SDL_TEXTUREACCESS_STATIC, width, height)
+	if view.cursor == nil || C.SDL_SetTextureBlendMode(view.cursor, C.SDL_BLENDMODE_BLEND) != 0 {
+		return sdlError()
+	}
 
-			view.cursor = C.SDL_CreateTexture(view.renderer, C.SDL_PIXELFORMAT_BGRA32, C.SDL_TEXTUREACCESS_STATIC, width, height)
-			if view.cursor == nil || C.SDL_SetTextureBlendMode(view.cursor, C.SDL_BLENDMODE_BLEND) != 0 ||
-				C.SDL_UpdateTexture(view.cursor, nil, unsafe.Pointer(&shape.pixels[0]), 4*width) != 0 {
-				return false, sdlError()
-			}
+	if C.SDL_UpdateTexture(view.cursor, nil, pixels, 4*width) != 0 {
+		return sdlError()
+	}
+
+	return nil
+}
+
+func (view *viewer) updateCursor(next *cursorShape) (bool, error) {
+	shapeChanged := view.advanceCursor(next)
+	if shapeChanged {
+		err := view.loadCursor()
+		if err != nil {
+			return false, err
 		}
 	}
 
 	remote := false
+	changed := shapeChanged
 
-	if (view.server.serverCursor || view.cursor != nil) && !view.selecting && C.SDL_GetMouseFocus() == view.window {
+	if (view.nativeCursor != nil || view.cursor != nil) && !view.selecting && C.SDL_GetMouseFocus() == view.window {
 		var (
 			left C.int
 			top  C.int
@@ -565,15 +602,23 @@ func (view *viewer) updateCursor(next *cursorShape) (bool, error) {
 		}
 	}
 
-	if remote != view.usingRemote {
+	if remote != view.usingRemote || shapeChanged {
 		view.usingRemote = remote
+		hide := remote && view.cursor != nil
+
 		if view.server.debugCursor {
-			fmt.Printf("cursor: local pointer visible=%t\n", !remote)
+			fmt.Printf("cursor: local pointer visible=%t remote shape active=%t\n", !hide, remote)
 		}
 
-		if remote {
+		if hide {
 			C.SDL_ShowCursor(C.SDL_DISABLE)
 		} else {
+			if remote {
+				C.SDL_SetCursor(view.nativeCursor)
+			} else {
+				C.SDL_SetCursor(C.SDL_GetDefaultCursor())
+			}
+
 			C.SDL_ShowCursor(C.SDL_ENABLE)
 		}
 

@@ -25,6 +25,38 @@ type cursorState struct {
 	hideAt time.Time
 }
 
+// TightVNC resends RichCursor on a non-incremental request, even for one
+// pixel. Coalesce motion and button events while waiting for a normal update.
+func (view *viewer) refreshCursor(now time.Time) error {
+	if view.cursorDue.IsZero() || now.Before(view.cursorDue) {
+		return nil
+	}
+
+	view.cursorDue = time.Time{}
+
+	return view.server.request(inclusive(view.last, view.last), false)
+}
+
+func (view *viewer) advanceCursor(next *cursorShape) bool {
+	if !view.server.serverCursor {
+		if next != nil && len(next.pixels) != 0 {
+			view.cursorDue = time.Time{}
+		}
+
+		return view.state.advance(next, time.Now())
+	}
+
+	// RFB has no indication that the server actually painted a pointer.
+	// Mark the hotspot without covering the server's shape with another arrow.
+	if view.state.shape != nil {
+		return false
+	}
+
+	view.state.shape = cursorMarker()
+
+	return true
+}
+
 func (server *client) readCursor(hot, size image.Point) error {
 	return server.decodeCursor(richCursor, hot, size)
 }
@@ -140,4 +172,29 @@ func (state *cursorState) advance(next *cursorShape, now time.Time) bool {
 	}
 
 	return false
+}
+
+func cursorMarker() *cursorShape {
+	shape := &cursorShape{size: image.Pt(7, 7), hot: image.Pt(3, 3), pixels: make([]byte, 7*7*4)}
+
+	for row := range shape.size.Y {
+		for column := range shape.size.X {
+			delta := image.Pt(column, row).Sub(shape.hot)
+			radiusSquared := delta.X*delta.X + delta.Y*delta.Y
+			if radiusSquared > 10 {
+				continue
+			}
+
+			offset := 4 * (row*shape.size.X + column)
+			shape.pixels[offset+3] = 255
+
+			if radiusSquared <= 4 {
+				shape.pixels[offset] = 255
+				shape.pixels[offset+1] = 255
+				shape.pixels[offset+2] = 255
+			}
+		}
+	}
+
+	return shape
 }

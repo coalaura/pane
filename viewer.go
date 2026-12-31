@@ -15,6 +15,7 @@ const (
 type viewer struct {
 	ui                       sessionUI
 	altGr                    altGrState
+	pendingText              keyEvent
 	localCursor, fullUpdates bool
 	display
 	server       *client
@@ -22,6 +23,7 @@ type viewer struct {
 	selecting    bool
 	pick         selection
 	last         image.Point
+	cursorDue    time.Time
 	mask         byte
 	invertScroll bool
 	pressed      map[uint32]uint32
@@ -93,6 +95,8 @@ func (view *viewer) selectMode(on bool) error {
 
 func (view *viewer) release() error {
 	view.altGr = altGrState{}
+	view.pendingText = keyEvent{}
+	view.cursorDue = time.Time{}
 	if view.mask != 0 {
 		view.mask = 0
 
@@ -139,6 +143,10 @@ func (view *viewer) mouse(placement layout, position image.Point, button int, do
 	}
 
 	view.last = point
+
+	if view.server.tight && !view.server.serverCursor && view.cursorDue.IsZero() {
+		view.cursorDue = time.Now().Add(100 * time.Millisecond)
+	}
 
 	return view.server.pointer(point, view.mask)
 }
@@ -278,7 +286,11 @@ func (view *viewer) run() error {
 			}
 
 			changed = update.dirty.Overlaps(view.source())
-		case <-tick.C:
+		case now := <-tick.C:
+			err := view.refreshCursor(now)
+			if err != nil {
+				return err
+			}
 		}
 
 		redraw, err := view.poll()

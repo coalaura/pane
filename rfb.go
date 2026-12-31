@@ -16,6 +16,7 @@ import (
 type client struct {
 	net.Conn
 	serverCursor bool
+	tight        bool
 	wantLayout   bool
 	desktop      *desktopLayout
 	debugCursor  bool
@@ -127,6 +128,10 @@ func (server *client) handshake(password func() ([]byte, error)) error {
 			return err
 		}
 
+		// TightVNC skips cursor processing on full updates unless it can
+		// report desktop configuration. Keep using classic authentication.
+		server.tight = bytes.IndexByte(types, 16) >= 0
+
 		switch {
 		case bytes.IndexByte(types, 2) >= 0:
 			auth = 2
@@ -228,7 +233,7 @@ func (server *client) handshake(password func() ([]byte, error)) error {
 	server.bounds = image.Rect(0, 0, width, height)
 	server.pixels = make([]byte, 4*width*height)
 
-	return server.send(sessionFormat(server.serverCursor, server.wantLayout))
+	return server.send(sessionFormat(server.serverCursor, server.wantLayout || server.tight))
 }
 
 func (server *client) request(region image.Rectangle, incremental bool) error {
