@@ -5,7 +5,6 @@ import (
 	"unsafe"
 
 	"gioui.org/app"
-	"gioui.org/io/event"
 )
 
 const (
@@ -16,10 +15,6 @@ const (
 )
 
 var setWindowAttribute = syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
-
-func firstWindowEvent(next func() event.Event) event.Event {
-	return next()
-}
 
 func styleWindow(view app.ViewEvent) {
 	win, ok := view.(app.Win32ViewEvent)

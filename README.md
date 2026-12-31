@@ -34,13 +34,15 @@ On Linux, the viewer requires the SDL2 runtime library (`libSDL2`).
 
 ### Building from source
 
-Requires Go 1.27 or newer (and SDL2 development headers on Linux):
+Requires Go 1.27 or newer. Linux builds also need Git, SDL2 and Gio's desktop development libraries (see the [release workflow](.github/workflows/release.yml) for Ubuntu packages).
 
 ```sh
 git clone https://github.com/coalaura/pane.git
 cd pane
-go build .
+sh build-linux.sh
 ```
+
+On Linux, `sh build-linux.sh` and `sh build-linux.sh test` apply `patches/gio-wayland-cursor.patch` to a temporary copy of the Gio version pinned in `go.mod`. On Windows, use `go build .`.
 
 ## Usage
 

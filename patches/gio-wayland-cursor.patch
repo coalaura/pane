@@ -1,0 +1,496 @@
+diff --git a/app/os_wayland.c b/app/os_wayland.c
+index 4db5b0b..08f3cc8 100644
+--- a/app/os_wayland.c
++++ b/app/os_wayland.c
+@@ -8,6 +8,40 @@
+ #include "wayland_text_input.h"
+ #include "_cgo_export.h"
+ 
++// Pointer-only subset of staging/cursor-shape/cursor-shape-v1.xml, version 1.
++// Both interfaces use opcode 0 for destroy. Omitting get_tablet_tool_v2
++// avoids a dependency on the tablet protocol.
++static const struct wl_message cursor_device_requests[] = {
++	{"destroy", "", NULL},
++	{"set_shape", "uu", NULL},
++};
++static const struct wl_interface cursor_device = {
++	"wp_cursor_shape_device_v1", 1, 2, cursor_device_requests, 0, NULL,
++};
++static const struct wl_interface *cursor_pointer_types[] = {
++	&cursor_device, &wl_pointer_interface,
++};
++static const struct wl_message cursor_manager_requests[] = {
++	{"destroy", "", NULL},
++	{"get_pointer", "no", cursor_pointer_types},
++};
++const struct wl_interface gio_cursor_manager = {
++	"wp_cursor_shape_manager_v1", 1, 2, cursor_manager_requests, 0, NULL,
++};
++
++struct wl_proxy *gio_cursor_get_pointer(struct wl_proxy *manager, struct wl_pointer *pointer) {
++	return wl_proxy_marshal_constructor(manager, 1, &cursor_device, NULL, pointer);
++}
++
++void gio_cursor_set_shape(struct wl_proxy *device, uint32_t serial, uint32_t shape) {
++	wl_proxy_marshal(device, 1, serial, shape);
++}
++
++void gio_cursor_destroy(struct wl_proxy *proxy) {
++	wl_proxy_marshal(proxy, 0);
++	wl_proxy_destroy(proxy);
++}
++
+ const struct wl_registry_listener gio_registry_listener = {
+ 	// Cast away const parameter.
+ 	.global = (void (*)(void *, struct wl_registry *, uint32_t,  const char *, uint32_t))gio_onRegistryGlobal,
+diff --git a/app/os_wayland.go b/app/os_wayland.go
+index 3c893a7..e610201 100644
+--- a/app/os_wayland.go
++++ b/app/os_wayland.go
+@@ -6,6 +6,7 @@ package app
+ 
+ import (
+ 	"bytes"
++	stdcontext "context"
+ 	"errors"
+ 	"fmt"
+ 	"image"
+@@ -60,6 +61,11 @@ import (
+ #include "wayland_xdg_shell.h"
+ #include "wayland_xdg_decoration.h"
+ 
++extern const struct wl_interface gio_cursor_manager;
++struct wl_proxy *gio_cursor_get_pointer(struct wl_proxy *manager, struct wl_pointer *pointer);
++void gio_cursor_set_shape(struct wl_proxy *device, uint32_t serial, uint32_t shape);
++void gio_cursor_destroy(struct wl_proxy *proxy);
++
+ extern const struct wl_registry_listener gio_registry_listener;
+ extern const struct wl_surface_listener gio_surface_listener;
+ extern const struct xdg_surface_listener gio_xdg_surface_listener;
+@@ -87,6 +93,8 @@ type wlDisplay struct {
+ 	imm               *C.struct_zwp_text_input_manager_v3
+ 	shm               *C.struct_wl_shm
+ 	dataDeviceManager *C.struct_wl_data_device_manager
++	cursorManager     *C.struct_wl_proxy
++	cursorManagerName C.uint32_t
+ 	decor             *C.struct_zxdg_decoration_manager_v1
+ 	seat              *wlSeat
+ 	xkb               *xkb.Context
+@@ -120,6 +128,7 @@ type wlSeat struct {
+ 	serial C.uint32_t
+ 	// The most recent pointer enter serial.
+ 	pointerSerial C.uint32_t
++	cursorDevice  *C.struct_wl_proxy
+ 
+ 	pointerFocus  *window
+ 	keyboardFocus *window
+@@ -175,25 +184,11 @@ type window struct {
+ 	inputHint   key.InputHint
+ 
+ 	cursor struct {
+-		theme  *C.struct_wl_cursor_theme
+-		cursor *C.struct_wl_cursor
+-		// system is the active cursor for system gestures
+-		// such as border resizes and window moves. It
+-		// is nil if the pointer is not in a system gesture
+-		// area.
+-		system  *C.struct_wl_cursor
++		cursor  pointer.Cursor
++		system  pointer.Cursor // CursorDefault outside a resize area.
++		theme   *C.struct_wl_cursor_theme
+ 		surf    *C.struct_wl_surface
+-		cursors struct {
+-			pointer         *C.struct_wl_cursor
+-			resizeNorth     *C.struct_wl_cursor
+-			resizeSouth     *C.struct_wl_cursor
+-			resizeWest      *C.struct_wl_cursor
+-			resizeEast      *C.struct_wl_cursor
+-			resizeNorthWest *C.struct_wl_cursor
+-			resizeNorthEast *C.struct_wl_cursor
+-			resizeSouthWest *C.struct_wl_cursor
+-			resizeSouthEast *C.struct_wl_cursor
+-		}
++		cursors [len(xCursor)]*C.struct_wl_cursor
+ 	}
+ 
+ 	fling struct {
+@@ -383,33 +378,12 @@ func (d *wlDisplay) createNativeWindow(options []Option) (*window, error) {
+ 	defer C.free(unsafe.Pointer(id))
+ 	C.xdg_toplevel_set_app_id(w.topLvl, id)
+ 
+-	cursorTheme := C.CString(os.Getenv("XCURSOR_THEME"))
+-	defer C.free(unsafe.Pointer(cursorTheme))
+-	cursorSize := 32
+-	if envSize, ok := os.LookupEnv("XCURSOR_SIZE"); ok && envSize != "" {
+-		size, err := strconv.Atoi(envSize)
+-		if err == nil {
+-			cursorSize = size
++	if d.cursorManager == nil {
++		if err := w.loadCursorTheme(); err != nil {
++			w.destroy()
++			return nil, err
+ 		}
+ 	}
+-
+-	w.cursor.theme = C.wl_cursor_theme_load(cursorTheme, C.int(cursorSize*w.scale), d.shm)
+-	if w.cursor.theme == nil {
+-		w.destroy()
+-		return nil, errors.New("wayland: wl_cursor_theme_load failed")
+-	}
+-	w.loadCursors()
+-	w.cursor.cursor = w.cursor.cursors.pointer
+-	if w.cursor.cursor == nil {
+-		w.destroy()
+-		return nil, errors.New("wayland: wl_cursor_theme_get_cursor failed")
+-	}
+-	w.cursor.surf = C.wl_compositor_create_surface(d.compositor)
+-	if w.cursor.surf == nil {
+-		w.destroy()
+-		return nil, errors.New("wayland: wl_compositor_create_surface failed")
+-	}
+-	C.wl_surface_set_buffer_scale(w.cursor.surf, C.int32_t(w.scale))
+ 	C.xdg_wm_base_add_listener(d.wm, &C.gio_xdg_wm_base_listener, unsafe.Pointer(w.surf))
+ 	C.wl_surface_add_listener(w.surf, &C.gio_surface_listener, unsafe.Pointer(w.surf))
+ 	C.xdg_surface_add_listener(w.wmSurf, &C.gio_xdg_surface_listener, unsafe.Pointer(w.surf))
+@@ -423,21 +397,42 @@ func (d *wlDisplay) createNativeWindow(options []Option) (*window, error) {
+ 	return w, nil
+ }
+ 
+-func (w *window) loadCursors() {
+-	w.cursor.cursors.pointer = w.loadCursor(pointer.CursorDefault)
+-	w.cursor.cursors.resizeNorth = w.loadCursor(pointer.CursorNorthResize)
+-	w.cursor.cursors.resizeSouth = w.loadCursor(pointer.CursorSouthResize)
+-	w.cursor.cursors.resizeWest = w.loadCursor(pointer.CursorWestResize)
+-	w.cursor.cursors.resizeEast = w.loadCursor(pointer.CursorEastResize)
+-	w.cursor.cursors.resizeSouthWest = w.loadCursor(pointer.CursorSouthWestResize)
+-	w.cursor.cursors.resizeSouthEast = w.loadCursor(pointer.CursorSouthEastResize)
+-	w.cursor.cursors.resizeNorthWest = w.loadCursor(pointer.CursorNorthWestResize)
+-	w.cursor.cursors.resizeNorthEast = w.loadCursor(pointer.CursorNorthEastResize)
++func cursorSize() int {
++	if size, err := strconv.Atoi(os.Getenv("XCURSOR_SIZE")); err == nil && size > 0 {
++		return size
++	}
++	ctx, cancel := stdcontext.WithTimeout(stdcontext.Background(), 250*time.Millisecond)
++	defer cancel()
++	out, err := exec.CommandContext(ctx, "gsettings", "get", "org.gnome.desktop.interface", "cursor-size").Output()
++	if err == nil {
++		if size, err := strconv.Atoi(string(bytes.TrimSpace(out))); err == nil && size > 0 {
++			return size
++		}
++	}
++	return 24
++}
++
++func (w *window) loadCursorTheme() error {
++	theme := C.CString(os.Getenv("XCURSOR_THEME"))
++	defer C.free(unsafe.Pointer(theme))
++	w.cursor.theme = C.wl_cursor_theme_load(theme, C.int(cursorSize()*w.scale), w.disp.shm)
++	if w.cursor.theme == nil {
++		return errors.New("wayland: wl_cursor_theme_load failed")
++	}
++	if w.loadCursor(pointer.CursorDefault) == nil {
++		return errors.New("wayland: wl_cursor_theme_get_cursor failed")
++	}
++	w.cursor.surf = C.wl_compositor_create_surface(w.disp.compositor)
++	if w.cursor.surf == nil {
++		return errors.New("wayland: wl_compositor_create_surface failed")
++	}
++	C.wl_surface_set_buffer_scale(w.cursor.surf, C.int32_t(w.scale))
++	return nil
+ }
+ 
+ func (w *window) loadCursor(name pointer.Cursor) *C.struct_wl_cursor {
+-	if name == pointer.CursorNone {
+-		return nil
++	if c := w.cursor.cursors[name]; c != nil {
++		return c
+ 	}
+ 	xcursor := xCursor[name]
+ 	cname := C.CString(xcursor)
+@@ -445,8 +440,9 @@ func (w *window) loadCursor(name pointer.Cursor) *C.struct_wl_cursor {
+ 	c := C.wl_cursor_theme_get_cursor(w.cursor.theme, cname)
+ 	if c == nil {
+ 		// Fall back to default cursor.
+-		c = w.cursor.cursors.pointer
++		c = w.cursor.cursors[pointer.CursorDefault]
+ 	}
++	w.cursor.cursors[name] = c
+ 	return c
+ }
+ 
+@@ -498,7 +494,7 @@ func (s *wlSeat) destroy() {
+ 	s.imFocus = nil
+ 	s.resetTextInputState()
+ 	if s.pointer != nil {
+-		C.wl_pointer_release(s.pointer)
++		s.releasePointer()
+ 	}
+ 	if s.touch != nil {
+ 		C.wl_touch_release(s.touch)
+@@ -534,6 +530,16 @@ func (s *wlSeat) resetTextInputState() {
+ 	s.imState.reset()
+ }
+ 
++func (s *wlSeat) releasePointer() {
++	if s.cursorDevice != nil {
++		C.gio_cursor_destroy(s.cursorDevice)
++		s.cursorDevice = nil
++	}
++	C.wl_pointer_release(s.pointer)
++	s.pointer = nil
++	s.pointerFocus = nil
++}
++
+ func (s *wlSeat) updateCaps(caps C.uint32_t) {
+ 	s.initTextInput()
+ 	switch {
+@@ -541,8 +547,7 @@ func (s *wlSeat) updateCaps(caps C.uint32_t) {
+ 		s.pointer = C.wl_seat_get_pointer(s.seat)
+ 		C.wl_pointer_add_listener(s.pointer, &C.gio_pointer_listener, unsafe.Pointer(s.seat))
+ 	case s.pointer != nil && caps&C.WL_SEAT_CAPABILITY_POINTER == 0:
+-		C.wl_pointer_release(s.pointer)
+-		s.pointer = nil
++		s.releasePointer()
+ 	}
+ 	switch {
+ 	case s.touch == nil && caps&C.WL_SEAT_CAPABILITY_TOUCH != 0:
+@@ -714,6 +719,9 @@ func gio_onRegistryGlobal(data unsafe.Pointer, reg *C.struct_wl_registry, name C
+ 		C.wl_seat_add_listener(s, &C.gio_seat_listener, unsafe.Pointer(s))
+ 		d.seat.initTextInput()
+ 		d.bindDataDevice()
++	case "wp_cursor_shape_manager_v1":
++		d.cursorManager = (*C.struct_wl_proxy)(C.wl_registry_bind(reg, name, &C.gio_cursor_manager, 1))
++		d.cursorManagerName = name
+ 	case "wl_shm":
+ 		d.shm = (*C.struct_wl_shm)(C.wl_registry_bind(reg, name, &C.wl_shm_interface, 1))
+ 	case "xdg_wm_base":
+@@ -793,6 +801,11 @@ loop:
+ //export gio_onRegistryGlobalRemove
+ func gio_onRegistryGlobalRemove(data unsafe.Pointer, reg *C.struct_wl_registry, name C.uint32_t) {
+ 	d := callbackLoad(data).(*wlDisplay)
++	if d.cursorManager != nil && name == d.cursorManagerName {
++		// Existing shape devices remain valid after manager destruction.
++		C.gio_cursor_destroy(d.cursorManager)
++		d.cursorManager = nil
++	}
+ 	if s := d.seat; s != nil && name == s.name {
+ 		s.destroy()
+ 		d.seat = nil
+@@ -881,8 +894,9 @@ func gio_onPointerEnter(data unsafe.Pointer, pointer *C.struct_wl_pointer, seria
+ 	s.pointerSerial = serial
+ 	w := callbackLoad(unsafe.Pointer(surf)).(*window)
+ 	s.pointerFocus = w
+-	w.setCursor(pointer, serial)
+-	w.lastPos = f32.Point{X: fromFixed(x), Y: fromFixed(y)}
++	w.lastPos = f32.Point{X: fromFixed(x) * float32(w.scale), Y: fromFixed(y) * float32(w.scale)}
++	w.cursor.system, _ = w.systemGesture()
++	w.updateCursor()
+ }
+ 
+ //export gio_onPointerLeave
+@@ -1196,27 +1210,71 @@ func (w *window) resize(serial, edge C.uint32_t) {
+ 	C.xdg_toplevel_resize(w.topLvl, s.seat, serial, edge)
+ }
+ 
++// Values from the wp_cursor_shape_device_v1.shape enum. Zero has no shape.
++var cursorShapes = [...]C.uint32_t{
++	pointer.CursorDefault:                  1,
++	pointer.CursorText:                     9,
++	pointer.CursorVerticalText:             10,
++	pointer.CursorPointer:                  4,
++	pointer.CursorCrosshair:                8,
++	pointer.CursorAllScroll:                32,
++	pointer.CursorColResize:                30,
++	pointer.CursorRowResize:                31,
++	pointer.CursorGrab:                     16,
++	pointer.CursorGrabbing:                 17,
++	pointer.CursorNotAllowed:               15,
++	pointer.CursorWait:                     6,
++	pointer.CursorProgress:                 5,
++	pointer.CursorNorthWestResize:          21,
++	pointer.CursorNorthEastResize:          20,
++	pointer.CursorSouthWestResize:          24,
++	pointer.CursorSouthEastResize:          23,
++	pointer.CursorNorthSouthResize:         27,
++	pointer.CursorEastWestResize:           26,
++	pointer.CursorWestResize:               25,
++	pointer.CursorEastResize:               18,
++	pointer.CursorNorthResize:              19,
++	pointer.CursorSouthResize:              22,
++	pointer.CursorNorthEastSouthWestResize: 28,
++	pointer.CursorNorthWestSouthEastResize: 29,
++}
++
+ func (w *window) SetCursor(cursor pointer.Cursor) {
+-	w.cursor.cursor = w.loadCursor(cursor)
++	w.cursor.cursor = cursor
+ 	w.updateCursor()
+ }
+ 
+ func (w *window) updateCursor() {
+ 	s := w.disp.seat
+-	ptr := s.pointer
+-	if ptr == nil || s.pointerFocus != w {
++	if s == nil || s.pointer == nil || s.pointerFocus != w {
+ 		return
+ 	}
+-	w.setCursor(ptr, s.pointerSerial)
+-}
+-
+-func (w *window) setCursor(pointer *C.struct_wl_pointer, serial C.uint32_t) {
+-	c := w.cursor.system
+-	if c == nil {
+-		c = w.cursor.cursor
++	name := w.cursor.system
++	if name == pointer.CursorDefault {
++		name = w.cursor.cursor
+ 	}
+-	if c == nil {
+-		C.wl_pointer_set_cursor(pointer, serial, nil, 0, 0)
++	if name == pointer.CursorNone {
++		C.wl_pointer_set_cursor(s.pointer, s.pointerSerial, nil, 0, 0)
++		return
++	}
++	if int(name) < len(cursorShapes) && cursorShapes[name] != 0 {
++		if s.cursorDevice == nil && w.disp.cursorManager != nil {
++			s.cursorDevice = C.gio_cursor_get_pointer(w.disp.cursorManager, s.pointer)
++		}
++		if s.cursorDevice != nil {
++			C.gio_cursor_set_shape(s.cursorDevice, s.pointerSerial, cursorShapes[name])
++			return
++		}
++	}
++	if int(name) >= len(xCursor) {
++		name = pointer.CursorDefault
++	}
++	// A cursor without a protocol shape still needs a client-side surface.
++	if w.cursor.theme == nil && w.loadCursorTheme() != nil {
++		return
++	}
++	c := w.loadCursor(name)
++	if c == nil || w.cursor.surf == nil {
+ 		return
+ 	}
+ 	// Get images[0].
+@@ -1225,7 +1283,7 @@ func (w *window) setCursor(pointer *C.struct_wl_pointer, serial C.uint32_t) {
+ 	if buf == nil {
+ 		return
+ 	}
+-	C.wl_pointer_set_cursor(pointer, serial, w.cursor.surf, C.int32_t(img.hotspot_x/C.uint(w.scale)), C.int32_t(img.hotspot_y/C.uint(w.scale)))
++	C.wl_pointer_set_cursor(s.pointer, s.pointerSerial, w.cursor.surf, C.int32_t(img.hotspot_x/C.uint(w.scale)), C.int32_t(img.hotspot_y/C.uint(w.scale)))
+ 	C.wl_surface_attach(w.cursor.surf, buf, 0, 0)
+ 	C.wl_surface_damage(w.cursor.surf, 0, 0, C.int32_t(img.width), C.int32_t(img.height))
+ 	C.wl_surface_commit(w.cursor.surf)
+@@ -1881,11 +1939,9 @@ func (w *window) onPointerMotion(x, y C.wl_fixed_t, t C.uint32_t) {
+ 	}
+ }
+ 
+-// updateCursor updates the system gesture cursor according to the pointer
+-// position.
+-func (w *window) systemGesture() (*C.struct_wl_cursor, C.uint32_t) {
++func (w *window) systemGesture() (pointer.Cursor, C.uint32_t) {
+ 	if w.config.Mode != Windowed || w.config.Decorated {
+-		return nil, 0
++		return pointer.CursorDefault, 0
+ 	}
+ 	_, cfg := w.getConfig()
+ 	border := cfg.Dp(3)
+@@ -1899,23 +1955,23 @@ func (w *window) systemGesture() (*C.struct_wl_cursor, C.uint32_t) {
+ 	default:
+ 		fallthrough
+ 	case !north && !south && !west && !east:
+-		return nil, 0
++		return pointer.CursorDefault, 0
+ 	case north && west:
+-		return w.cursor.cursors.resizeNorthWest, C.XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT
++		return pointer.CursorNorthWestResize, C.XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT
+ 	case north && east:
+-		return w.cursor.cursors.resizeNorthEast, C.XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT
++		return pointer.CursorNorthEastResize, C.XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT
+ 	case south && west:
+-		return w.cursor.cursors.resizeSouthWest, C.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT
++		return pointer.CursorSouthWestResize, C.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT
+ 	case south && east:
+-		return w.cursor.cursors.resizeSouthEast, C.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT
++		return pointer.CursorSouthEastResize, C.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT
+ 	case north:
+-		return w.cursor.cursors.resizeNorth, C.XDG_TOPLEVEL_RESIZE_EDGE_TOP
++		return pointer.CursorNorthResize, C.XDG_TOPLEVEL_RESIZE_EDGE_TOP
+ 	case south:
+-		return w.cursor.cursors.resizeSouth, C.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM
++		return pointer.CursorSouthResize, C.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM
+ 	case west:
+-		return w.cursor.cursors.resizeWest, C.XDG_TOPLEVEL_RESIZE_EDGE_LEFT
++		return pointer.CursorWestResize, C.XDG_TOPLEVEL_RESIZE_EDGE_LEFT
+ 	case east:
+-		return w.cursor.cursors.resizeEast, C.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT
++		return pointer.CursorEastResize, C.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT
+ 	}
+ }
+ 
+@@ -2183,6 +2239,9 @@ func (d *wlDisplay) destroy() {
+ 		d.seat.destroy()
+ 		d.seat = nil
+ 	}
++	if d.cursorManager != nil {
++		C.gio_cursor_destroy(d.cursorManager)
++	}
+ 	if d.imm != nil {
+ 		C.zwp_text_input_manager_v3_destroy(d.imm)
+ 	}
+diff --git a/app/os_wayland_test.go b/app/os_wayland_test.go
+new file mode 100644
+index 0000000..a2863bc
+--- /dev/null
++++ b/app/os_wayland_test.go
+@@ -0,0 +1,50 @@
++// SPDX-License-Identifier: Unlicense OR MIT
++
++//go:build ((linux && !android) || freebsd) && !nowayland
++
++package app
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++
++	"gioui.org/io/pointer"
++)
++
++func TestCursorShapes(t *testing.T) {
++	for name := range xCursor {
++		if pointer.Cursor(name) == pointer.CursorNone {
++			continue
++		}
++		if name >= len(cursorShapes) || cursorShapes[name] == 0 || cursorShapes[name] > 34 {
++			t.Errorf("missing v1 wayland cursor shape for %v", pointer.Cursor(name))
++		}
++	}
++}
++
++func TestWaylandCursorSize(t *testing.T) {
++	dir := t.TempDir()
++	t.Setenv("PATH", dir)
++	t.Setenv("XCURSOR_SIZE", "")
++	check := func(want int) {
++		t.Helper()
++		before, present := os.LookupEnv("XCURSOR_SIZE")
++		if size := cursorSize(); size != want {
++			t.Errorf("cursor size = %d, want %d", size, want)
++		}
++		if after, exists := os.LookupEnv("XCURSOR_SIZE"); after != before || exists != present {
++			t.Error("changed XCURSOR_SIZE")
++		}
++	}
++	check(24)
++	if err := os.Unsetenv("XCURSOR_SIZE"); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(dir, "gsettings"), []byte("#!/bin/sh\necho 18\n"), 0o700); err != nil {
++		t.Fatal(err)
++	}
++	check(18)
++	t.Setenv("XCURSOR_SIZE", "48")
++	check(48)
++}
