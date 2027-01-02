@@ -83,13 +83,17 @@ func TestShortcutStripTopEdge(test *testing.T) {
 	src := image.Rect(0, 1080, 3440, 2520)
 	window := image.Pt(860, 384)
 
-	for _, scale := range []int{1, 2} {
-		output := window.Mul(scale)
-		height := strip.height(output.X, scale*shortcutTextSize)
+	percentages := []int{100, 125, 150, 175, 200}
+
+	for _, percent := range percentages {
+		output := window.Mul(percent).Div(100)
+		textSize := scaleEdge(shortcutTextSize, window.Y, output.Y)
+
+		height := strip.height(output.X, textSize)
 		placement := fitDesktop(src, window, output, height)
 
-		if height != 24*scale || placement.strip != image.Rect(0, 0, output.X, height) || placement.dst != image.Rect(0, height, output.X, output.Y) {
-			test.Fatalf("unexpected layout at %dx: %+v", scale, placement)
+		if height != 24*percent/100 || placement.strip != image.Rect(0, 0, output.X, height) || placement.dst != image.Rect(0, height, output.X, output.Y) {
+			test.Fatalf("unexpected layout at %d%%: %+v", percent, placement)
 		}
 
 		var pick selection

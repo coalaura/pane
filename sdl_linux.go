@@ -12,6 +12,18 @@ typedef struct {
 	char text[SDL_TEXTINPUTEVENT_TEXT_SIZE];
 } input;
 
+static int initVideo(void) {
+	// SDL2 tries X11 first, where XWayland can hide the compositor's scale.
+	if (SDL_getenv("WAYLAND_DISPLAY") || SDL_getenv("WAYLAND_SOCKET")) {
+		SDL_SetHint("SDL_VIDEODRIVER", "wayland,x11");
+	}
+
+	// Keep window coordinates logical and renderer output in pixels on sdl2-compat.
+	SDL_SetHint("SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY", "0");
+
+	return SDL_Init(SDL_INIT_VIDEO);
+}
+
 static input pollInput(void) {
 	SDL_Event event;
 	input result = {0};
@@ -134,7 +146,7 @@ var specialKeys = map[int]uint32{
 }
 
 func (screen *display) open(bounds, src image.Rectangle) error {
-	if C.SDL_Init(C.SDL_INIT_VIDEO) != 0 {
+	if C.initVideo() != 0 {
 		return sdlError()
 	}
 
@@ -223,7 +235,7 @@ func (screen *display) dimensions() (image.Point, image.Point, int) {
 	textSize := shortcutTextSize
 
 	if height > 0 && outputHeight > 0 {
-		textSize = max(1, (shortcutTextSize*int(outputHeight)+int(height)/2)/int(height))
+		textSize = max(1, scaleEdge(shortcutTextSize, int(height), int(outputHeight)))
 	}
 
 	return image.Pt(int(width), int(height)), image.Pt(int(outputWidth), int(outputHeight)), textSize
